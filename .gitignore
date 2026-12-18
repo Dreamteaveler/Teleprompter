@@ -12,3 +12,10 @@ dist/
 data/历史版本/
 data/teleprompter.db
 data/teleprompter.db-*
+
+# Local security & artifact exclusions (2026-12-18)
+Backup/
+.env
+.env.*
+!.env.example
+NVIDIA Corporation/

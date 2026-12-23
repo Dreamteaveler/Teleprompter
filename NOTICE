@@ -1,11 +1,11 @@
-提词器 (Teleprompter) v1.07
+提词器 (Teleprompter) 2.0.0
 Copyright 2024 杭州星奥传媒有限公司（影视飓风）
 
 本项目基于飞书妙搭平台飓风提词器（Apache-2.0 许可）的源代码重新实现。
-修改后按 GPL-3.0-or-later 分发。
+修改者 DreamTeaveler，修改后按 GPL-3.0-or-later 分发。
+本次重写了 Rust 桌面宿主、SQLite 稿库、文档解析、编辑器和双窗口提词界面。
 
-GPL-3.0 许可证文本请参阅软件目录中的 LICENSE 文件。
-
-修改者：DreamTeaveler
-修改说明：本软件基于原始飓风提词器源代码进行了重新实现和功能扩展，
-包括但不限于界面重构、功能增强和性能优化。
+项目根目录 LICENSE 收录 GPL 许可正文。
+在程序中打开稿库右上角的更多菜单，进入关于页面可查阅许可说明。
+离线数学排版使用 KaTeX 和 mhchem 扩展，图文清理使用 DOMPurify。
+相应第三方许可文本随资源嵌入程序。其他依赖及版本见 Cargo.lock。

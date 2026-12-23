@@ -19,3 +19,10 @@ Backup/
 .env.*
 !.env.example
 NVIDIA Corporation/
+target/
+node_modules/
+web/vendor/
+data/*.sqlite3*
+data/*.db*
+data/*.lock
+*.WebView2/

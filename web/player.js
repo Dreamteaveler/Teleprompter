@@ -1,0 +1,396 @@
+import {call,send,on} from './bridge.js';
+import {el,toast,guard,report,modal,formatTime} from './ui.js';
+import {describe,resolveKey,keyboardEvent,isTyping,loadKeys} from './keys.js';
+import {icon} from './icons.js';
+import {createStage,clamp} from './stage.js';
+
+const sliders={
+  speed:['速度',2,700,2,' 字/分'], size:['字号',24,250,2,' px'], line:['行距',1,3,.05,' 倍'],
+  margin:['左右边距',0,40,1,'%'], opacity:['引导框透明度',0,100,1,'%'],
+  guideY:['引导框位置',10,86,1,'%'],
+};
+const switches={showGuide:'显示引导框',mirror:'镜像输出',hflip:'水平翻转',vflip:'垂直翻转',screenFull:'镜像全屏'};
+const names={
+  back:['返回稿库','back'],edit:['编辑','edit'],reset:['从头开始','reset'],toggle:['播放','play'],
+  slower:['减速','minus'],faster:['加速','plus'],guide:['引导框','guide'],mirror:['镜像','screen'],
+  full:['主屏全屏','full'],settings:['播放设置','settings'],help:['快捷键','key'],panel:['隐藏控制栏','panel'],
+};
+function control(action,text=false){
+  const [title,glyph]=names[action];
+  return '<button type="button" class="p-btn p-'+action+'" data-action="'+action+'" aria-label="'+title+'">'+icon(glyph,action==='toggle'?23:19)+(text?'<span>'+title+'</span>':'')+'</button>';
+}
+export const initialPrefs={
+  speed:220,size:76,line:1.5,margin:9,opacity:75,guideY:36,
+  showGuide:true,mirror:false,hflip:true,vflip:false,screenFull:false,
+  theme:'white',font:'mix',editorZoom:22,
+};
+export function preferences(saved={}){
+  const p={...initialPrefs};
+  for(const [k,[,lo,hi]] of Object.entries(sliders))if(Number.isFinite(saved[k]))p[k]=clamp(saved[k],lo,hi);
+  for(const k in switches) if(typeof saved[k]==='boolean')p[k]=saved[k];
+  if(['white','warm','yellow'].includes(saved.theme))p.theme=saved.theme;
+  if(['mix','sans','serif'].includes(saved.font))p.font=saved.font;
+  if(Number.isFinite(saved.editorZoom))p.editorZoom=clamp(saved.editorZoom,14,44);
+  p.keys=loadKeys(saved.keys);
+  return p;
+}
+function controlsHTML(){
+  return '<header class="p-header">'+control('back',true)+'<span class="p-title"></span><span class="p-flag"></span>'+control('edit',true)+control('help')+control('panel')+'</header>'+
+    '<div class="p-bottom"><div class="p-seekrow"><span id="p-progress">0%</span><input type="range" id="p-seek" min="0" max="10000" step="1" value="0" aria-label="播放进度"><span id="p-left">00:00</span></div>'+
+      '<div class="p-actions">'+control('reset')+control('toggle')+'<div class="p-speed">'+control('slower')+'<button class="p-rate" data-action="settings"><b></b> 字/分</button>'+control('faster')+'</div><i></i>'+
+      '<span class="p-size"></span>'+control('guide',true)+control('mirror',true)+control('settings',true)+control('full')+'</div></div>'+
+    '<button type="button" hidden class="p-reveal p-btn" aria-label="显示控制栏" data-action="panel">'+icon('panel')+'</button>'+
+    '<section class="p-drawer" hidden aria-label="播放设置"><header>播放设置<button id="p-defaults">恢复默认</button><button class="p-btn" data-action="settings" aria-label="关闭设置">'+icon('close')+'</button></header>'+
+    '<div class="p-setbody">'+Object.entries(sliders).map(([k,[label,min,max,step]])=>'<label class="p-slider"><span>'+label+'</span><input type="range" min="'+min+'" max="'+max+'" step="'+step+'" data-option="'+k+'"><output></output></label>').join('')+
+    '<div class="p-opts"><label>字体<select data-option="font"><option value="mix">中文黑体 / 英文衬线</option><option value="sans">无衬线</option><option value="serif">宋体</option></select></label>'+
+    '<label>字色<select data-option="theme"><option value="white">白色</option><option value="warm">暖白</option><option value="yellow">浅黄</option></select></label></div>'+
+    '<div class="p-switches">'+Object.entries(switches).map(([k,label])=>'<label><input type="checkbox" data-option="'+k+'"><span>'+label+'</span></label>').join('')+'</div></div></section>';
+}
+
+export function createPlayer(root,api){
+  const p=api.prefs;
+  root.innerHTML=controlsHTML();
+  const $=s=>root.querySelector(s);
+  const stage=createStage(root);
+  const seek=$('#p-seek'), settings=$('.p-drawer');
+  let doc=null,loaded=false,playing=false,full=false,panel=true,output=false,ready=false,editing=false;
+  let words=1,raf=0,prevTime=0,lastUI=0,lastSync=0,lastWrite=0,lastRatio=-1;
+  let hold=null,drag=false,hideTimer,layoutId,layoutCache=null,loading=false,progressTimer,editAnchor;
+  const ratio=()=>stage.max?stage.y/stage.max:0;
+  const velocity=()=>stage.pace().scale * p.speed / (60*words);
+  const frame=()=>({y:stage.y,rate:playing&&!hold?velocity():0,time:Date.now()});
+  const sendMirror=payload=>{if(output&&ready)send('mirrorSend',payload);};
+  const sync=()=>sendMirror({type:'frame',frame:frame()});
+  const applyLayout=(progress=ratio(),emit=true)=>{
+    if(!loaded || root.hidden)return;
+    const {size,line,hflip,vflip,font,theme,showGuide,margin,opacity}=p;
+    const layout={w:stage.wrapper.clientWidth,h:stage.wrapper.clientHeight,size,line,hflip,vflip,font,theme,showGuide,margin,opacity,guideY:p.guideY/100};
+    if(!layout.w||!layout.h)return;
+    layoutCache=layout;
+    stage.layout(layout);stage.position(stage.max*progress);
+    if(emit)sendMirror({type:'layout',layout,frame:frame()});
+    updateProgress();
+  };
+  const queueLayout=()=>{
+    cancelAnimationFrame(layoutId);layoutId=requestAnimationFrame(()=>applyLayout());
+  };
+  function updateProgress(){
+    const at=ratio();
+    const flag=$('.p-flag');
+    const state=playing?'提词中':at>=1?'已读完':'已暂停';
+    if(flag.textContent!==state)flag.textContent=state;
+    seek.value=String(Math.round(at*10000));
+    seek.style.setProperty('--pct',at*100+'%');
+    $('#p-progress').textContent=(at>=1?100:Math.min(99,Math.round(at*100)))+'%';
+    $('#p-left').textContent='剩余 '+formatTime(stage.pace().left*60*words/p.speed);
+  }
+  async function persist(){
+    if(!doc?.id||!loaded)return;
+    const value=ratio();
+    if(lastRatio===value)return;
+    const current=doc;
+    current.progress=value;
+    await call('progress',{id:current.id,value});
+    if(current===doc)lastRatio=value;
+  }
+  function refreshUI(){
+    const btn=$('.p-toggle');
+    const state=playing?'暂停':'播放';
+    btn.innerHTML=icon(playing?'pause':'play',23);
+    btn.setAttribute('aria-label',state);
+    $('.p-rate b').textContent=p.speed;
+    $('.p-size').textContent=p.size+' px';
+    $('.p-flag').classList.toggle('live',playing);
+    for(const [action,[label]] of Object.entries(names)){
+      const b=$('.p-'+action);
+      b.title=(action==='toggle'?state:label)+'  '+(action==='back'?'Esc':describe(p.keys,action));
+    }
+    $('.p-full').innerHTML=icon(full?'shrink':'full',19);
+    $('.p-full').setAttribute('aria-label',full?'退出全屏':'主屏全屏');
+    for(const [name,value] of [['mirror',output],['guide',p.showGuide],['full',full],['settings',!settings.hidden]]){
+      const b=$('.p-'+name);
+      b.classList.toggle('on',value);b.setAttribute('aria-pressed',String(value));
+    }
+    for(const n of root.querySelectorAll('[data-option]')){
+      const k=n.dataset.option;
+      if(n.type==='checkbox')n.checked=p[k];
+      else{
+        n.value=String(p[k]);
+        if(n.type==='range')n.nextElementSibling.textContent=p[k]+sliders[k][4];
+      }
+    }
+    updateProgress();
+  }
+  function reveal(){
+    clearTimeout(hideTimer);
+    root.classList.remove('idle');
+    $('.p-reveal').hidden=panel;
+    if((full&&playing)||!panel)hideTimer=setTimeout(()=>{
+      if(settings.hidden && !drag && !root.querySelector('.p-bottom:hover,.p-header:hover')){
+        root.classList.add('idle');
+      }
+    },2400);
+  }
+  function setPanel(show){
+    panel=show;
+    root.classList.toggle('no-panel',!show);
+    if(!show)settings.hidden=true;
+    reveal();
+  }
+  function showSettings(open){
+    if(open)setPanel(true);
+    settings.hidden=!open;refreshUI();reveal();
+  }
+  function animate(now){
+    raf=0;
+    if(!loaded||editing||root.hidden||(!playing&&!hold))return;
+    const dt=prevTime?clamp((now-prevTime)/1000,0,.1):0;
+    prevTime=now;
+    const manual=hold?Math.min(18,.55+Math.pow(Math.max(0,now-hold.at)/580,2.5))*p.size*p.line*hold.dir:0;
+    const rate=hold?manual:velocity();
+    stage.position(stage.y+rate*dt);
+    if(!hold && stage.y>=stage.max-.001){
+      stage.position(stage.max);
+      playing=false;refreshUI();reveal();sync();persist().catch(report);return;
+    }
+    if(now-lastUI>85){updateProgress();lastUI=now;}
+    if(output&&ready&&now-lastSync>(hold?15:42)){sync();lastSync=now;}
+    if(now-lastWrite>5000){persist().catch(report);lastWrite=now;}
+    raf=requestAnimationFrame(animate);
+  }
+  function startClock(){
+    if(!raf){prevTime=0;raf=requestAnimationFrame(animate);}
+  }
+  function release(code){
+    if(hold&&(!code||hold.code===code)){
+      hold=null;sync();
+      updateProgress();
+      if(!playing)persist().catch(report);
+    }
+  }
+  function play(on){
+    release();
+    if(on && stage.y>=stage.max-.01)stage.position(0);
+    playing=on&&stage.max>0;
+    prevTime=0;
+    if(playing)startClock();
+    else {cancelAnimationFrame(raf);raf=0;persist().catch(report);}
+    sync();refreshUI();reveal();
+  }
+  function jump(y){
+    stage.position(y);updateProgress();sync();
+    clearTimeout(progressTimer);
+    progressTimer=setTimeout(()=>persist().catch(report),650);
+  }
+  function toggleFull(on){
+    full=on;send('fullscreen',{target:'main',on});refreshUI();reveal();
+  }
+  function setOutput(on,remember=true){
+    if(remember){p.mirror=on;api.savePrefs();}
+    if(on!==output){
+      if(!on)release();
+      output=on;ready=false;
+      if(on)send('mirrorOpen',{full:p.screenFull});
+      else send('mirrorClose');
+    }
+    refreshUI();
+  }
+  function pushContent(){
+    if(doc&&layoutCache)sendMirror({type:'load',html:doc.html,layout:layoutCache,frame:frame()});
+  }
+  function option(k,v){
+    if(k==='mirror'){setOutput(v);return;}
+    if(sliders[k]){
+      const [,min,max]=sliders[k];
+      v=clamp(+v,min,max);
+      v=Number(v.toFixed(2));
+    }
+    p[k]=v;
+    if(k==='screenFull'){
+      if(!output&&v)setOutput(true);
+      else if(output)send('fullscreen',{target:'mirror',on:v});
+    }else if(k==='speed')sync();
+    else queueLayout();
+    refreshUI();api.savePrefs();
+  }
+  async function leave(edit){
+    if(editing||loading)return;
+    play(false);showSettings(false);
+    loading=true;
+    try{
+      await persist();
+      if(edit){
+        editing=true;
+        editAnchor=stage.anchor();
+        doc.progress=ratio();
+        await api.edit({...doc});
+      }else{
+        if(full)toggleFull(false);
+        if(output)setOutput(false,false);
+        loaded=false;
+        stage.clear();doc=null;
+        await api.home();
+      }
+    }catch(e){editing=false;throw e;}
+    finally{loading=false;}
+  }
+  function action(name,code=''){
+    if(!loaded||editing||root.hidden||loading)return;
+    switch(name){
+      case 'escape':
+        if(!settings.hidden)showSettings(false);
+        else if(full)toggleFull(false);
+        else if(!panel)setPanel(true);
+        else guard(()=>leave(false))();
+        break;
+      case 'back':guard(()=>leave(false))();break;
+      case 'edit':guard(()=>leave(true))();break;
+      case 'toggle':play(!playing);break;
+      case 'reset':play(false);jump(0);persist().catch(report);break;
+      case 'end':play(false);jump(stage.max);persist().catch(report);break;
+      case 'up':case 'down':{
+        const dir=name==='up'?-1:1;
+        hold={code,dir,at:performance.now()};
+        jump(stage.y+dir*p.size*p.line*.34);
+        startClock();break;
+      }
+      case 'prev':case 'next':jump(stage.section(name==='prev'?-1:1));break;
+      case 'pageUp':case 'pageDown':jump(stage.y+(name==='pageUp'?-1:1)*root.clientHeight*.78);break;
+      case 'slower':case 'faster':option('speed',p.speed+(name==='slower'?-2:2));break;
+      case 'smaller':case 'larger':option('size',p.size+(name==='smaller'?-2:2));break;
+      case 'guide':option('showGuide',!p.showGuide);break;
+      case 'mirror':setOutput(!output);break;
+      case 'screenFull':option('screenFull',!output||!p.screenFull);break;
+      case 'hflip':case 'vflip':
+        option(name,!p[name]);if(!output)toast('已调整镜像设置，打开镜像后生效');break;
+      case 'settings':showSettings(settings.hidden);break;
+      case 'panel':setPanel(!panel);break;
+      case 'full':toggleFull(!full);break;
+      case 'help':api.shortcuts();break;
+    }
+  }
+  function keyData({token,escape,code,repeat}){
+    const name=escape?'escape':resolveKey(p.keys,token);
+    if(!name)return false;
+    if(repeat&&!['slower','faster','larger','smaller','pageUp','pageDown'].includes(name))return true;
+    action(name,code);
+    return true;
+  }
+  function key(e){
+    if(e.code==='Space'&&e.target?.matches?.('input[type=checkbox]'))return false;
+    if(e.key==='Escape'&&CSS.supports('selector(:open)')&&e.target?.matches?.('select:open'))return false;
+    if(e.key!=='Escape'&&isTyping(e.target)){
+      if(e.target.matches('select')&&CSS.supports('selector(:open)')&&!e.target.matches(':open')&&e.key!=='Tab')e.target.blur();
+      else return false;
+    }
+    if(e.target?.matches?.('input[type=range]')&&['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Home','End','PageDown','PageUp'].includes(e.key))return false;
+    return keyData(keyboardEvent(e));
+  }
+  function wheel(dy){
+    if(!loaded||editing||loading)return;
+    jump(stage.y+clamp(dy,-root.clientHeight,root.clientHeight)*.84);
+  }
+  function changedRange(e){
+    const input=e.target;
+    if(input===seek)jump(Number(input.value)*stage.max/10000);
+    else if(input.dataset.option)option(input.dataset.option,input.type==='checkbox'?input.checked:input.value);
+  }
+  root.addEventListener('click',e=>{
+    const b=e.target.closest('[data-action]');
+    if(b){action(b.dataset.action);if(e.detail)b.blur();}
+    else if(!settings.hidden&&!settings.contains(e.target))showSettings(false);
+  });
+  root.addEventListener('input',changedRange);
+  root.addEventListener('change',e=>{
+    if(e.target===seek)persist().catch(report);
+    if(e.target.matches('select'))e.target.blur();
+  });
+  root.addEventListener('pointerup',e=>{if(e.target.matches('input[type=range],input[type=checkbox]'))e.target.blur();});
+  root.addEventListener('pointermove',reveal);
+  root.addEventListener('wheel',e=>{
+    if(settings.contains(e.target))return;
+    e.preventDefault();
+    if(!e.ctrlKey)wheel(e.deltaY*(e.deltaMode===1?28:1));
+  },{passive:false});
+  stage.wrapper.addEventListener('dblclick',()=>action('full'));
+  stage.guide.addEventListener('pointerdown',e=>{
+    if(e.button!==0)return;
+    e.preventDefault();drag=true;stage.guide.setPointerCapture(e.pointerId);
+  });
+  stage.guide.addEventListener('pointermove',e=>{
+    if(drag)option('guideY',Math.round(100*e.clientY/root.clientHeight));
+  });
+  stage.guide.addEventListener('lostpointercapture',()=>{drag=false;});
+  $('#p-defaults').onclick=()=>{
+    for(const key of Object.keys(sliders))p[key]=initialPrefs[key];
+    Object.assign(p,{theme:'white',font:'mix',showGuide:true,hflip:true,vflip:false});
+    refreshUI();queueLayout();api.savePrefs();
+  };
+  window.addEventListener('resize',queueLayout);
+  window.addEventListener('blur',()=>{drag=false;release();});
+  window.addEventListener('keyup',e=>release(e.code),true);
+  on('mirrorReady',()=>{
+    if(output){ready=true;pushContent();}
+  });
+  on('fullscreenChanged',msg=>{
+    if(msg.target==='main')full=msg.on;
+    else if(output && ready && p.screenFull!==msg.on){p.screenFull=msg.on;api.savePrefs();}
+    if(loaded)refreshUI();
+  });
+  on('mirrorClosed',msg=>{
+    release();
+    output=false;ready=false;p.mirror=false;api.savePrefs();
+    if(loaded)refreshUI();
+    if(msg.error)toast(msg.error,'error');
+  });
+  on('remote',({data})=>{
+    if(data.action==='blur')return release();
+    if(data.action==='keyup')return release(data.code);
+    if(!output)return;
+    if(data.action==='error'){setOutput(false);toast(data.message,'error');return;}
+    if(root.hidden||editing||!loaded||modal.open)return;
+    if(data.action==='wheel')wheel(data.dy);
+    if(data.action==='full')action('screenFull');
+    if(data.action==='keydown'){
+      if(data.escape&&p.screenFull)option('screenFull',false);
+      else if(data.escape)setOutput(false);
+      else {
+        const name=resolveKey(p.keys,data.token);
+        if(['edit','settings','panel','help'].includes(name))send('focusMain');
+        keyData(data);
+      }
+    }
+  });
+  return {
+    async open(data){
+      const returning=editing;
+      editing=false;loaded=false;loading=true;playing=false;
+      root.setAttribute('aria-busy','true');
+      doc={...data};
+      if(!returning){setPanel(true);settings.hidden=true;full=false;}
+      lastRatio=-1;
+      $('.p-title').textContent=doc.title;
+      try{
+        const {bad,missing,images}=await stage.load(doc.html);
+        if(bad||missing)toast('正文有 '+bad+' 个公式显示原文，'+missing+' 张插图未能解码。请检查稿件。','error');
+        words=Math.max(1,Number(doc.words)||[...stage.article.innerText].length)+images*16;
+        loaded=true;
+        const start=Number(doc.progress)||0;
+        applyLayout(start>=.999&&!returning?0:start,false);
+        if(returning && editAnchor)stage.position(stage.anchorPosition(editAnchor));
+        editAnchor=null;
+        refreshUI();
+        // The reading surface is ready. Bookkeeping must not steal the first
+        // Space or remote command on a slow portable/network drive.
+        if(doc.id)call('opened',{id:doc.id}).catch(report);
+        if(output&&ready)pushContent();
+        else if(p.mirror&&!output)setOutput(true,false);
+        reveal();
+      }finally{loading=false;root.removeAttribute('aria-busy');}
+    },
+    key,refreshUI,release,persist,
+    pause(){play(false);},
+    get isLive(){return playing;},
+    get full(){return full;}
+  };
+}

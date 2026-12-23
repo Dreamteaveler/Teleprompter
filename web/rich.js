@@ -24,6 +24,31 @@ const config={
   ALLOWED_TAGS:tags,ALLOWED_ATTR:attrs,ALLOW_DATA_ATTR:false,ALLOW_ARIA_ATTR:false,
   KEEP_CONTENT:true,RETURN_DOM_FRAGMENT:true,
 };
+// Transparent line drawings often have black strokes meant for white paper.
+// Choose a matte for the view only. cleanHtml strips this transient class on save.
+let sampler;
+document.addEventListener('load',event=>{
+  const img=event.target;
+  if(!(img instanceof HTMLImageElement) || !img.closest('.rich') || !img.naturalWidth)return;
+  img.classList.remove('needs-paper');
+  if(!/^data:image\/(?:png|webp|gif|bmp);/i.test(img.getAttribute('src')||''))return;
+  if(!sampler){
+    const canvas=document.createElement('canvas');
+    canvas.width=canvas.height=48;
+    sampler=canvas.getContext('2d',{willReadFrequently:true});
+    if(!sampler)return;
+  }
+  sampler.clearRect(0,0,48,48);
+  sampler.drawImage(img,0,0,48,48);
+  const pixels=sampler.getImageData(0,0,48,48).data;
+  let light=0,coverage=0;
+  for(let i=0;i<pixels.length;i+=4){
+    const alpha=pixels[i+3]/255;
+    coverage+=alpha;
+    light+=alpha*(.2126*pixels[i]+.7152*pixels[i+1]+.0722*pixels[i+2]);
+  }
+  if(coverage>0 && coverage<48*48*.98 && light/coverage<128)img.classList.add('needs-paper');
+},true);
 const imagePattern=/^data:image\/(?:png|jpe?g|gif|webp|bmp);base64,[a-z0-9+/=\r\n]+$/i;
 const safeColor = s => /^(?:#[0-9a-f]{3,8}|rgba?\([\d ,.\/%]+\)|[a-z]{1,18})$/i.test(s) && CSS.supports('color',s);
 const block='P DIV H1 H2 H3 H4 H5 H6 TABLE TR TD TH TBODY THEAD TFOOT LI UL OL BLOCKQUOTE PRE'.split(' ');
@@ -186,19 +211,21 @@ export async function pasteHtml(source){
 export function readings(text){
   return (text.match(/[a-z0-9]+|[\p{L}\p{N}]/giu)||[]).length;
 }
+// Works on a detached, disposable fragment. Source formulas already replace KaTeX.
+export function plainText(article){
+  article.querySelectorAll('br').forEach(b=>b.replaceWith('\n'));
+  article.querySelectorAll('p,li,div,tr,h1,h2,h3,blockquote').forEach(n=>n.append('\n'));
+  article.querySelectorAll('td,th').forEach(n=>n.append('\t'));
+  article.querySelectorAll('img').forEach(n=>n.replaceWith('〔图片〕'));
+  return article.textContent;
+}
 export async function makeExport(doc,format){
   await ensureCleaner();
   const article=document.createElement('article');
   article.innerHTML=cleanHtml(doc.html);
   const title=document.createElement('title');
   title.textContent=doc.title;
-  if(format==='txt'){
-    article.querySelectorAll('br').forEach(b=>b.replaceWith('\n'));
-    article.querySelectorAll('p,li,div,tr,h1,h2,h3,blockquote').forEach(n=>n.append('\n'));
-    article.querySelectorAll('td,th').forEach(n=>n.append('\t'));
-    article.querySelectorAll('img').forEach(n=>n.replaceWith('〔图片〕'));
-    return '\ufeff'+doc.title+'\n\n'+article.textContent.trim();
-  }
+  if(format==='txt')return '\ufeff'+doc.title+'\n\n'+plainText(article).trim();
   await renderMath(article,{exporting:true});
   const h=document.createElement('h1');
   h.textContent=doc.title;

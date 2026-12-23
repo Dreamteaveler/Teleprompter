@@ -19,8 +19,8 @@ use tao::{
     dpi::{LogicalSize, PhysicalPosition},
     event::{Event as TaoEvent, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget},
-    platform::windows::{IconExtWindows, WindowBuilderExtWindows},
-    window::{Fullscreen, Icon, Window, WindowBuilder},
+    platform::windows::{EventLoopBuilderExtWindows, IconExtWindows, WindowBuilderExtWindows},
+    window::{Fullscreen, Icon, Theme, Window, WindowBuilder},
 };
 use teleprompter::db::Store;
 use wry::{
@@ -120,7 +120,7 @@ fn create_view(
     let mut web=WebViewBuilder::new_with_web_context(context)
         .with_url(url)
         .with_https_scheme(true)
-        .with_background_color(if mirror{(5,9,12,255)}else{(249,251,250,255)})
+        .with_background_color(if mirror{(0,0,0,255)}else{(13,13,13,255)})
         .with_hotkeys_zoom(false)
         .with_browser_accelerator_keys(false)
         .with_default_context_menus(false)
@@ -208,7 +208,9 @@ fn run() -> Result<()> {
             .filter(|p| p.join("teleprompter.db").is_file())
     };
     let mut context = WebContext::new(Some(cache));
-    let events = EventLoopBuilder::<Event>::with_user_event().build();
+    let events = EventLoopBuilder::<Event>::with_user_event()
+        .with_theme(Some(Theme::Dark))
+        .build();
     let proxy = events.create_proxy();
     let cancel = Arc::new(AtomicBool::new(false));
     let worker = jobs::start(store, proxy.clone(), cancel.clone());

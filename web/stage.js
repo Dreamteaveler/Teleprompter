@@ -144,8 +144,16 @@ export function createStage(host,mirror=false){
       article.innerHTML=cleanHtml(html);
       // Preserve text emphasis while keeping dark inks legible on black.
       for(const n of article.querySelectorAll('font[color],[style]')){
+        // A shaded Word paragraph or table is a page style, not an inline cue.
+        // Strip it only in this disposable stage, never in the stored document.
+        if(n.style.backgroundColor && (!n.matches('span,font,b,i,strong,em,u,s,small,sub,sup,mark,code') ||
+            /^(transparent|rgba\(.+, 0\))$/i.test(n.style.backgroundColor))){
+          n.style.removeProperty('background-color');
+        }
         const ink=n.style.color || n.getAttribute('color');
-        if(ink){
+        if(ink && /^(windowtext|canvastext|currentcolor|inherit|initial|unset)$/i.test(ink)){
+          n.style.removeProperty('color');n.removeAttribute('color');
+        }else if(ink){
           n.classList.add('script-ink');
           n.style.setProperty('--ink-original',ink);
         }

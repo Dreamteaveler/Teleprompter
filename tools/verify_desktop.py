@@ -559,6 +559,164 @@ def pastecheck():
         assert not errors
 
 
+def themecheck():
+    """Legacy dark palette, paper colors and high-contrast output in both windows."""
+    with desktop("palette") as (page, _proc, ctx, errors):
+        L = page.locator
+        kb = page.keyboard
+        black = "rgb(0, 0, 0)"
+        white = "rgb(255, 255, 255)"
+        gold = "rgb(219, 157, 22)"
+        transparent = "rgba(0, 0, 0, 0)"
+
+        def css(tab, selector, prop="color"):
+            return tab.locator(selector).first.evaluate(
+                "(e, prop) => getComputedStyle(e)[prop]", prop
+            )
+
+        assert css(page, ".library", "backgroundColor") == "rgb(13, 13, 13)"
+        assert css(page, ".lib-side", "backgroundColor") == "rgb(20, 20, 20)"
+        assert css(page, ".lib-top .lib-btn.primary", "backgroundColor") == gold
+        assert css(page, ".lib-top .lib-btn.primary") == black
+        kb.press("Control+n")
+        L("#ed-title").fill("光的反射 · 对比度检查")
+        assert css(page, ".ed-paper", "backgroundColor") == "rgb(20, 20, 20)"
+        L("#ed-body").focus()
+        L("#ed-body").evaluate(r"""target=>{
+          const picture=(color)=>{
+            const canvas=document.createElement('canvas');
+            canvas.width=210;canvas.height=62;
+            const g=canvas.getContext('2d');
+            g.strokeStyle=color;g.lineWidth=3;
+            g.beginPath();g.moveTo(18,10);g.lineTo(102,51);g.lineTo(190,10);
+            g.moveTo(102,4);g.lineTo(102,57);g.moveTo(5,51);g.lineTo(205,51);g.stroke();
+            return '<img src="'+canvas.toDataURL()+'" alt="'+color+'">';
+          };
+          const data=new DataTransfer();
+          data.setData("text/html",String.raw`<p style="background-color: beige">正文 <font color="#112288">深蓝色字</font> <span style="color:#222">深灰字</span> <mark>高亮</mark></p>
+          <p>对照 <span style="background-color:yellow;color:navy">浅底深字</span> <span style="background-color:#222"><font color="red">深底红字</font></span></p>
+          <p>折射率 $\textcolor{black}{n}=\frac{c}{v}$，其中 $v$ 为光速。</p>
+          <table style="background-color:lightgray"><tr><th style="background-color:gray">透明黑线</th><th>透明白线</th></tr><tr><td>`+picture('black')+'</td><td>'+picture('white')+'</td></tr></table>');
+          target.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,clipboardData:data,cancelable:true}));
+        }""")
+        page.wait_for_selector("#ed-body img.needs-paper")
+        assert L("#ed-body .needs-paper").count() == 1
+        assert (
+            css(page, "#ed-body font[color]", "webkitTextFillColor")
+            != "rgb(17, 34, 136)"
+        )
+        for sel in (
+            "span[style*='background-color:']",
+            "span[style*='background-color:'] font",
+        ):
+            assert css(page, "#ed-body " + sel, "webkitTextFillColor") == white
+        # Exercise the copy/cut event handlers with in-memory data only. Never
+        # touch the real Windows clipboard during a test.
+        clip = L("#ed-body").evaluate("""body=>{
+            const select=node=>{
+              const r=document.createRange();r.selectNodeContents(node);
+              const s=getSelection();s.removeAllRanges();s.addRange(r);
+            };
+            const transfer=type=>{
+              const data=new DataTransfer();
+              body.dispatchEvent(new ClipboardEvent(type,{bubbles:true,clipboardData:data,cancelable:true}));
+              return [data.getData("text/html"),data.getData("text/plain")];
+            };
+            select(body);const full=transfer('copy');
+            const blue=body.querySelector('font[color]');
+            select(blue.firstChild);const colored=transfer('copy');
+            const cut=transfer('cut');
+            const removed=!body.innerText.includes('深蓝色字');
+            document.execCommand('undo');
+            const restored=body.innerText.includes('深蓝色字');
+            getSelection().collapseToEnd();
+            return {full,colored,cut,removed,restored};
+        }""")
+        html, plain = clip["full"]
+        assert "rgb(242, 242, 242)" not in html and "webkit-text-fill" not in html
+        assert "rgb(20, 20, 20)" not in html and "needs-paper" not in html
+        assert "background-color: beige" in html and "#112288" in html
+        assert "data-tex" in html and r"\frac{c}{v}" in plain and "〔图片〕" in plain
+        assert clip["colored"] == clip["cut"] and clip["cut"][1] == "深蓝色字"
+        assert "#112288" in clip["colored"][0] and clip["removed"] and clip["restored"]
+        snap(page, "theme-editor")
+        kb.press("Control+s")
+        until(page, "document.querySelector('#ed-save-status').innerText==='已保存'")
+        kb.press("Control+Enter")
+        page.wait_for_selector("#player:not([aria-busy]) .stage-script .katex")
+
+        def check_surface(tab):
+            assert css(tab, ".stage", "backgroundColor") == black
+            assert css(tab, ".stage-guide", "backgroundColor") == transparent
+            assert css(tab, ".stage-guide i", "borderLeftColor") == white
+            assert css(tab, ".stage-script") == white
+            assert css(tab, ".stage-script font[color]") == white
+            assert css(tab, ".stage-script th") == white
+            for tag in ("p", "table"):
+                assert (
+                    css(tab, ".stage-script " + tag, "backgroundColor") == transparent
+                )
+            assert css(tab, ".stage-script th", "backgroundColor") == black
+            assert css(tab, ".stage-script .katex [style*='color:']") == white
+            assert css(tab, ".stage-script img[alt=black]", "backgroundColor") == white
+            assert (
+                css(tab, ".stage-script img[alt=white]", "backgroundColor")
+                == transparent
+            )
+            marks = tab.locator(
+                ".stage-script mark, .stage-script [style*='background-color:']"
+            )
+            assert marks.count() == 3
+            for i in range(marks.count()):
+                pair = marks.nth(i).evaluate(
+                    "n=>[getComputedStyle(n).color,getComputedStyle(n).backgroundColor]"
+                )
+                assert pair == [black, white], pair
+            assert css(tab, ".stage-script [style*='background-color:'] font") == black
+
+        check_surface(page)
+        kb.press("s")
+        themes = L("[data-option=theme]")
+        for name, ink in (
+            ("warm", "rgb(255, 233, 189)"),
+            ("yellow", "rgb(255, 223, 112)"),
+            ("white", white),
+        ):
+            themes.select_option(name)
+            until(
+                page, "document.querySelector('.stage').dataset.theme==='" + name + "'"
+            )
+            assert css(page, ".stage-script") == ink
+            assert css(page, ".stage-script .katex [style*='color:']") == ink
+            assert css(page, ".stage-script [style*='background-color:'] font") == black
+        kb.press("Escape")
+        kb.press("m")
+        for _ in range(80):
+            if any("mirror.html" in tab.url for tab in ctx.pages):
+                break
+            page.wait_for_timeout(150)
+        out = next(tab for tab in ctx.pages if "mirror.html" in tab.url)
+        out.wait_for_selector(".stage[data-theme=white] .katex", timeout=14000)
+        check_surface(out)
+        snap(out, "theme-mirror")
+        kb.press("m")
+        kb.press("Escape")
+        page.wait_for_selector(".lib-row")
+        saved = page.evaluate("""async()=>{
+            const {call}=await import('./bridge.js');
+            const list=await call('list',{});
+            return (await call('get',{id:list.items[0].id})).html;
+        }""")
+        assert "#112288" in saved and "background-color: yellow" in saved
+        assert "needs-paper" not in saved and "script-ink" not in saved
+        assert "background-color: beige" in saved and "background-color: gray" in saved
+        assert r"\textcolor{black}{n}" in saved
+        say(
+            "Dark library and editor, monochrome reading and mirror, original colors retained"
+        )
+        assert not errors
+
+
 def playercheck():
     with desktop("blank") as (page, proc, ctx, errors):
         L = page.locator
@@ -742,7 +900,11 @@ def playercheck():
         assert abs(d - pos()) < 140 and st(out)[:3] == st(page)[:3]
         out.keyboard.down("ArrowDown")
         page.wait_for_timeout(280)
-        out.keyboard.press("m")
+        # M closes the output on keydown. A second event sent to the destroyed
+        # WebView can fail before we get to inspect the surviving controller.
+        with out.expect_event("close", timeout=8000):
+            out.keyboard.down("m")
+        assert out.is_closed() and not page.is_closed() and proc.poll() is None
         page.wait_for_timeout(300)
         landed = pos()
         page.wait_for_timeout(460)
@@ -753,6 +915,7 @@ def playercheck():
         wait("#library:not([hidden])")
         wait(".lib-row")
         snap(page, "stored")
+        assert not errors
         say("PASS all", errors)
 
 
@@ -1399,6 +1562,7 @@ def draftcheck():
 
 
 CASES = {
+    "themecheck": themecheck,
     "draftcheck": draftcheck,
     "authorcheck": authorcheck,
     "pacecheck": pacecheck,

@@ -43,7 +43,7 @@ function controlsHTML(){
     '<section class="p-drawer" hidden aria-label="播放设置"><header>播放设置<button id="p-defaults">恢复默认</button><button class="p-btn" data-action="settings" aria-label="关闭设置">'+icon('close')+'</button></header>'+
     '<div class="p-setbody">'+Object.entries(sliders).map(([k,[label,min,max,step]])=>'<label class="p-slider"><span>'+label+'</span><input type="range" min="'+min+'" max="'+max+'" step="'+step+'" data-option="'+k+'"><output></output></label>').join('')+
     '<div class="p-opts"><label>字体<select data-option="font"><option value="mix">中文黑体 / 英文衬线</option><option value="sans">无衬线</option><option value="serif">宋体</option></select></label>'+
-    '<label>字色<select data-option="theme"><option value="white">白色</option><option value="warm">暖白</option><option value="yellow">浅黄</option></select></label></div>'+
+    '<label>字色<select data-option="theme"><option value="white">黑底白字</option><option value="warm">暖白</option><option value="yellow">浅黄</option></select></label></div>'+
     '<div class="p-switches">'+Object.entries(switches).map(([k,label])=>'<label><input type="checkbox" data-option="'+k+'"><span>'+label+'</span></label>').join('')+'</div></div></section>';
 }
 

@@ -1,7 +1,7 @@
 import {call} from './bridge.js';
 import {icon} from './icons.js';
 import {button,el,toast,report,guard,confirmDialog,modal} from './ui.js';
-import {cleanHtml,ensureCleaner,renderMath,serialize,pasteHtml,readings} from './rich.js';
+import {cleanHtml,ensureCleaner,renderMath,serialize,pasteHtml,plainText,readings} from './rich.js';
 import {formulaDialog,symbolDialog,tableDialog,markdownDialog} from './insert.js';
 
 const tools=[
@@ -359,6 +359,34 @@ export function createEditor(root,api){
     const block=document.queryCommandValue('formatBlock');
     $('#ed-style').value=['h1','h2','blockquote'].includes(block)?block:'p';
   });
+  // Chromium's default HTML includes computed editor colors. Copy only authored
+  // formatting so a paste into Word or another manuscript has no dark canvas.
+  editor.oncopy=editor.oncut=e=>{
+    const selected=currentRange();
+    if(!e.clipboardData || !cursorWithin(editor,selected) || selected.collapsed)return;
+    const box=el('div');
+    let fragment=selected.cloneContents();
+    let parent=selected.commonAncestorContainer;
+    if(parent.nodeType===Node.TEXT_NODE)parent=parent.parentElement;
+    const tableSelection=parent.matches('tr,tbody,thead,tfoot,table');
+    while(parent && parent!==editor){
+      if(parent.matches('b,i,em,strong,u,s,del,strike,small,mark,font,span,sub,sup,code') ||
+          (tableSelection && parent.matches('tr,tbody,thead,tfoot,table'))){
+        const wrap=parent.cloneNode(false);
+        wrap.append(fragment);fragment=wrap;
+      }
+      parent=parent.parentElement;
+    }
+    box.append(fragment);
+    const html=serialize(box);
+    if(!html)return;
+    box.innerHTML=html;
+    const text=plainText(box).replace(/\u200b/g,'');
+    e.clipboardData.setData('text/html',html);
+    e.clipboardData.setData('text/plain',text);
+    e.preventDefault();
+    if(e.type==='cut')document.execCommand('delete');
+  };
   editor.onpaste=guard(async e=>{
     e.preventDefault();
     const where=remember();

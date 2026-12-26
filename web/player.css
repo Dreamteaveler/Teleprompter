@@ -53,9 +53,10 @@
 .p-actions .p-toggle{width:44px;height:44px;background:var(--accent);color:var(--on-accent);border-radius:50%;margin:0 5px 0 2px}
 .p-actions .p-toggle:hover{background:#edb63b}
 .p-speed{display:flex;align-items:center;gap:0;border-radius:10px;background:#262626;padding:1px}
-.p-speed .p-btn{height:32px;min-width:30px;padding:0 6px}
+.p-speed .p-btn{height:32px;min-width:30px;padding:0 6px;touch-action:none}
+.p-speed .p-btn:active{background:#ffffff28}
 .p-rate{color:#d0d0d0;font-size:12px;height:32px;gap:4px;padding:0 6px}
-.p-rate b{color:#fff;font-size:15px;font-variant-numeric:tabular-nums}
+.p-rate b{min-width:3ch;text-align:right;color:#fff;font-size:15px;font-variant-numeric:tabular-nums}
 .p-size{color:#b2b2b2;margin-right:5px;font-size:13px}
 .p-reveal{position:fixed;bottom:18px;right:18px;color:#d4d4d4;background:#141414cc;border:1px solid var(--line-strong)}
 .p-drawer{position:absolute;z-index:3;right:max(22px,calc(50% - 415px));bottom:138px;width:360px;max-height:calc(100vh - 156px);display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line-strong);border-radius:15px;box-shadow:0 10px 46px #0008;color:var(--ink)}

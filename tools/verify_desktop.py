@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import ctypes
+import itertools
 import json
 import os
 import shutil
@@ -110,7 +111,9 @@ def desktop(name, seed=None, executable=None):
             t0 = None
             logs = {}
             pages = []
-            while time.perf_counter() - t < 30 and proc.poll() is None:
+            # An isolated WebView profile on a busy network drive can take
+            # longer than 30 s before CDP listens. Measure startup separately.
+            while time.perf_counter() - t < 90 and proc.poll() is None:
                 for w in windows(proc.pid):
                     if w[3] and w[1] == "Window Class" and t0 is None:
                         t0 = time.perf_counter() - t
@@ -157,7 +160,20 @@ def desktop(name, seed=None, executable=None):
 
             attach(page)
             ctx.on("page", attach)
+            # CDP can attach to about:blank while the new WebView profile is
+            # still opening. Time the library only after its HTML has arrived.
+            connected = time.perf_counter()
+            page.wait_for_selector("#library", state="attached", timeout=60000)
+            dom = time.perf_counter()
             page.wait_for_selector(".lib-total", state="attached", timeout=14000)
+            say(
+                "STARTUP",
+                name,
+                "CDP to HTML",
+                round(dom - connected, 3),
+                "HTML to library",
+                round(time.perf_counter() - dom, 3),
+            )
             say(
                 "READY",
                 round(time.perf_counter() - t, 3),
@@ -766,7 +782,7 @@ def playercheck():
 
         s = speed()
         hit("Shift+=")
-        assert speed() == s + 2
+        assert speed() == s + 10
         hit("NumpadSubtract")
         assert speed() == s
         hit("NumpadAdd")
@@ -1451,6 +1467,227 @@ def authorcheck():
         )
 
 
+def speedcheck():
+    """Exercise the controller through real WebView keyboard and pointer routes."""
+    with desktop("speed") as (page, proc, ctx, _errors):
+        kb, L = page.keyboard, page.locator
+        L('.lib-side [data-act="sample"]').click()
+        page.wait_for_selector("#player:not([aria-busy]) .stage-script .katex")
+        slider = L("[data-option=speed]")
+
+        def speed():
+            return int(L(".p-rate b").inner_text())
+
+        def stable(delay=360):
+            expected = speed()
+            page.wait_for_timeout(delay)
+            assert expected == speed() == int(slider.input_value())
+            return expected
+
+        def set_speed(value):
+            slider.evaluate(
+                "(n,v)=>{n.value=v;n.dispatchEvent(new Event('input',{bubbles:true}))}",
+                value,
+            )
+            assert speed() == value
+
+        assert speed() == 220
+        kb.press("=")
+        assert speed() == 230
+        kb.press("-")
+        kb.press("Control+=")
+        assert speed() == 220
+        L(".p-faster").click()
+        assert speed() == 230
+        L(".p-slower").focus()
+        kb.press("Enter")
+        assert speed() == 220
+        # The system can send auto-repeat almost immediately. These events
+        # must not count as taps or re-arm the delay.
+        page.evaluate("""()=>{
+          for(let i=0;i<30;i++)window.dispatchEvent(new KeyboardEvent('keydown',{
+            key:'=',code:'Equal',bubbles:true,cancelable:true,repeat:i>0
+          }));
+          window.dispatchEvent(new KeyboardEvent('keyup',{key:'=',code:'Equal'}));
+        }""")
+        assert stable() == 230
+        kb.down("NumpadSubtract")
+        page.wait_for_timeout(670)
+        kb.up("NumpadSubtract")
+        assert 150 < stable() < 214
+        assert L("#p-seek").input_value() == "0"
+        assert L(".p-flag").inner_text() == "已暂停"
+        start = speed()
+        b = L(".p-faster").bounding_box()
+        page.mouse.move(b["x"] + b["width"] / 2, b["y"] + b["height"] / 2)
+        page.mouse.down()
+        page.mouse.move(10, 180)
+        page.wait_for_timeout(650)
+        page.mouse.up()
+        assert stable() > start + 15
+        set_speed(220)
+        kb.down("=")
+        kb.down("-")
+        kb.up("=")
+        page.wait_for_timeout(600)
+        kb.up("-")
+        assert stable() < 215
+        kb.down("=")
+        page.evaluate("window.dispatchEvent(new Event('blur'))")
+        stable(550)
+        kb.up("=")
+        kb.press("s")
+        slider.click()
+        assert slider.evaluate("n=>document.activeElement===n")
+        set_speed(219)
+        kb.press("ArrowRight")
+        assert speed() == 220 and L("#p-seek").input_value() == "0"
+        kb.press("Escape")
+        kb.press("ArrowRight")
+        assert speed() == 220 and int(L("#p-seek").input_value()) > 0
+        kb.press("Home")
+        kb.press("s")
+        set_speed(698)
+        kb.press("NumpadAdd")
+        assert speed() == 700
+        set_speed(4)
+        kb.press("-")
+        assert speed() == 2
+        L("#p-defaults").click()
+        assert speed() == 220
+        kb.press("Escape")
+        kb.press("/")
+        L('[data-bind="faster"]').click()
+        kb.press("Shift+q")
+        L(".dialog-foot .primary").click()
+        page.wait_for_selector("dialog[open]", state="hidden")
+        kb.press("=")
+        assert speed() == 220
+        kb.down("Shift")
+        kb.down("q")
+        kb.up("Shift")
+        page.wait_for_timeout(670)
+        kb.up("q")
+        remapped = stable()
+        assert remapped > 235
+        say("Speed controls, hold, blur, limits and rebound key", remapped)
+
+        main_hwnd = next(
+            w[0]
+            for w in windows(proc.pid)
+            if w[1] == "Window Class" and w[2] == "提词器"
+        )
+        kb.press("m")
+        for _ in range(100):
+            if any("mirror.html" in tab.url for tab in ctx.pages):
+                break
+            page.wait_for_timeout(120)
+        out = next(tab for tab in ctx.pages if "mirror.html" in tab.url)
+        out.wait_for_selector(".stage .katex", timeout=16000)
+        out.keyboard.press("Space")
+        until(page, "Number(document.querySelector('#p-seek').value)>0")
+        assert win32process.GetWindowThreadProcessId(main_hwnd)[1] == proc.pid
+        win32gui.ShowWindow(main_hwnd, win32con.SW_MINIMIZE)
+        try:
+            page.wait_for_timeout(300)
+            assert win32gui.IsIconic(main_hwnd)
+            pos = int(L("#p-seek").input_value())
+            out.keyboard.down("NumpadAdd")
+            page.wait_for_timeout(700)
+            out.keyboard.down("Control")
+            out.keyboard.up("NumpadAdd")
+            out.keyboard.up("Control")
+            page.wait_for_timeout(200)
+            remote = stable()
+            assert remote > remapped + 15
+            assert int(L("#p-seek").input_value()) > pos
+            out.keyboard.press("Space")
+            until(page, "document.querySelector('.p-flag').textContent==='已暂停'")
+            page.wait_for_timeout(200)
+            assert L(".stage-script").evaluate("x=>x.style.transform") == out.locator(
+                ".stage-script"
+            ).evaluate("x=>x.style.transform")
+        finally:
+            win32gui.ShowWindow(main_hwnd, win32con.SW_RESTORE)
+        out.keyboard.down("NumpadSubtract")
+        page.wait_for_timeout(600)
+        with out.expect_event("close", timeout=8000):
+            out.keyboard.down("m")
+        page.wait_for_timeout(200)
+        stopped = stable(730)
+        assert stopped < remote - 15
+        say("Mirror speed, modifier release and close", remote, stopped)
+    dbfile = base / "speed/data/library.sqlite3"
+    with contextlib.closing(
+        sqlite3.connect(dbfile.as_uri() + "?mode=ro", uri=True)
+    ) as db:
+        stored = json.loads(
+            db.execute("select value from preferences where key='settings'").fetchone()[
+                0
+            ]
+        )
+        assert stored["speed"] == stopped and stored["keys"]["faster"] == "Shift+KeyQ"
+
+
+def smoothcheck():
+    """Track the actual text, not only the number on the control bar."""
+    with desktop("motion") as (page, _proc, _ctx, _errors):
+        kb, L = page.keyboard, page.locator
+        kb.press("Control+n")
+        L("#ed-title").fill("调速跟随测试")
+        L("#ed-body").focus()
+        # One long paragraph keeps text density constant for the comparison.
+        kb.insert_text("四时风物春夏秋冬山川湖海日月星辰" * 32)
+        kb.press("Control+Enter")
+        page.wait_for_selector("#player:not([hidden]):not([aria-busy]) .stage-script p")
+        kb.press("Space")
+        page.wait_for_timeout(350)
+        points = page.evaluate("""async()=>{
+          const rate=document.querySelector('.p-rate b');
+          const text=document.querySelector('.stage-script');
+          const next=()=>new Promise(requestAnimationFrame);
+          const key=type=>window.dispatchEvent(new KeyboardEvent(type,{
+            key:'=',code:'Equal',bubbles:true,cancelable:true
+          }));
+          const samples=[], start=await next();
+          let down=0, up=0;
+          while(!up||performance.now()-up<780){
+            const t=await next();
+            if(!down&&t-start>=600){key('keydown');down=t;}
+            if(down&&!up&&t-down>=1000){key('keyup');up=t;}
+            samples.push([t-start,-new DOMMatrix(text.style.transform).m42,Number(rate.textContent)]);
+          }
+          return samples;
+        }""")
+        kb.press("Space")
+        changed = next(i for i, row in enumerate(points) if row[2] != 220)
+        assert points[changed][2] == 230
+        assert all(b[1] >= a[1] and b[2] >= a[2] for a, b in itertools.pairwise(points))
+        final = points[-1][2]
+        assert 268 <= final <= 282
+        assert all(row[2] == final for row in points if row[0] > points[-1][0] - 500)
+
+        def px_per_second(rows):
+            a, b = rows[0], rows[-1]
+            return 1000 * (b[1] - a[1]) / (b[0] - a[0])
+
+        before = px_per_second(points[:changed])
+        after = px_per_second([row for row in points if row[0] > points[-1][0] - 425])
+        say(
+            "SPEED MOTION",
+            len(points),
+            "frames",
+            220,
+            "to",
+            final,
+            "before/after px/s",
+            round(before, 3),
+            round(after, 3),
+        )
+        assert before > 0 and abs(after / before - final / 220) < 0.04
+        assert L(".p-flag").inner_text() == "已暂停"
+
+
 def pacecheck():
     with desktop("pace") as (page, _proc, _ctx, _errors):
         kb = page.keyboard
@@ -1565,6 +1802,8 @@ CASES = {
     "themecheck": themecheck,
     "draftcheck": draftcheck,
     "authorcheck": authorcheck,
+    "speedcheck": speedcheck,
+    "smoothcheck": smoothcheck,
     "pacecheck": pacecheck,
     "docflow": docflow,
     "pastecheck": pastecheck,

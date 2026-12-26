@@ -1,6 +1,7 @@
 // Lay out once in the main screen's logical pixels. The second screen scales
 // that exact rectangle around its centre, keeping line breaks identical.
 import {cleanHtml,ensureCleaner,renderMath,readings} from './rich.js';
+import {bandPace} from './speed.js';
 export const clamp=(n,min,max)=>Math.min(max,Math.max(min,n));
 
 export function createStage(host,mirror=false){
@@ -50,7 +51,7 @@ export function createStage(host,mirror=false){
     const lines=[];
     for(const d of description){
       const y=clamp(d.y+top-center+firstLine/2,0,distance);
-      if(lines.length && y<=lines.at(-1).y+1)lines.at(-1).weight+=d.weight;
+      if(lines.length && (y<=lines.at(-1).y+1||y>=distance-1))lines.at(-1).weight+=d.weight;
       else lines.push({y,weight:d.weight,key:d.key});
     }
     if(lines.length && lines[0].y>0)lines[0].y=0;
@@ -94,11 +95,15 @@ export function createStage(host,mirror=false){
     const b=bands[clamp(index??mark.i,0,bands.length-1)];
     return b.y+b.span*mark.part;
   }
-  function pace(){
-    const band=bands[indexAt(offset)];
-    if(!band || !distance)return {scale:0,left:0};
-    const here=band.start+band.part*clamp((offset-band.y)/band.span,0,1);
-    return {scale:band.span/band.part,left:clamp(1-here,0,1)};
+  function pace(y=offset){
+    if(!bands.length||!distance)return {scale:0,left:0};
+    return bandPace(bands,indexAt(y),y,layoutData.size*layoutData.line);
+  }
+  function advance(fraction){
+    if(!fraction)return;
+    // Sample the middle of this step as the local density changes.
+    const mid=offset+pace().scale*fraction/2;
+    position(offset+pace(mid).scale*fraction);
   }
   let lastBase=0;
   function layout(options){
@@ -133,7 +138,7 @@ export function createStage(host,mirror=false){
     return distance;
   }
   return {
-    article,guide,wrapper,layout,fit,position,anchor,anchorPosition,pace,
+    article,guide,wrapper,layout,fit,position,anchor,anchorPosition,pace,advance,
     get max(){return distance;},
     get y(){return offset;},
     section(dir){

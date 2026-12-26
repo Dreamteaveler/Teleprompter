@@ -1,6 +1,7 @@
 import {send,on} from './bridge.js';
 import {createStage} from './stage.js';
 import {keyboardEvent} from './keys.js';
+import {followSpeed} from './speed.js';
 
 const stage=createStage(document.querySelector('#mirror'),true);
 let seq=0,ready=false,frame={y:0,rate:0},raf=0,layout=null;
@@ -8,7 +9,8 @@ function draw(){
   raf=0;
   if(!ready)return;
   const delay=Math.max(0,Math.min(100,Date.now()-frame.time));
-  stage.position(frame.y+(frame.rate||0)*delay/1000);
+  const drift=followSpeed(frame.rate,frame.target,delay/1000);
+  stage.position(frame.y+drift.area);
   if(frame.rate)raf=requestAnimationFrame(draw);
 }
 function display(){
@@ -37,7 +39,7 @@ window.addEventListener('keydown',e=>{
   e.preventDefault();
   send('remote',{action:'keydown',...data});
 },true);
-// A held scroll key may be released with different modifiers or with an IME
+// A held scroll or speed key may be released with different modifiers or with an IME
 // active. End that hold by physical code even when keydown would be ignored.
 window.addEventListener('keyup',e=>{
   if(e.code)send('remote',{action:'keyup',code:e.code});

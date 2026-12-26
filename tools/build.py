@@ -150,7 +150,7 @@ def main():
         run("cargo", "test", *flags, "--all-targets")
         for script in sorted((ROOT / "web").glob("*.js")):
             run("node", "--check", script)
-        run("node", "--test", ROOT / "tests/keys.mjs")
+        run("node", "--test", *sorted((ROOT / "tests").glob("*.mjs")))
     # Keep the host-side proc macros and the test harness on the default CRT.
     # Only the portable Windows target links its C runtime into the executable.
     target = "x86_64-pc-windows-msvc"

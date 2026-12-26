@@ -1,8 +1,10 @@
 // Physical-key mapping shared by the controller and its output window.
+import {SPEED} from './speed.js';
+
 export const actions = {
   toggle:['播放 / 暂停','Space'], up:['向上滚动 · 长按加速','ArrowUp'],
-  down:['向下滚动 · 长按加速','ArrowDown'], slower:['速度 −2 字/分','Minus'],
-  faster:['速度 +2 字/分','Equal'], reset:['回到开头','KeyR'],
+  down:['向下滚动 · 长按加速','ArrowDown'], slower:['减速 −'+SPEED.step+' 字/分 · 可长按','Minus'],
+  faster:['加速 +'+SPEED.step+' 字/分 · 可长按','Equal'], reset:['回到开头','KeyR'],
   prev:['上一段','ArrowLeft'], next:['下一段','ArrowRight'],
   pageUp:['向上翻页','PageUp'],pageDown:['向下翻页','PageDown'],
   end:['到达末尾','End'], edit:['编辑当前稿','KeyE'],

@@ -3,9 +3,10 @@ import {el,toast,guard,report,modal,formatTime} from './ui.js';
 import {describe,resolveKey,keyboardEvent,isTyping,loadKeys} from './keys.js';
 import {icon} from './icons.js';
 import {createStage,clamp} from './stage.js';
+import {SPEED,limitSpeed,heldSpeed,followSpeed} from './speed.js';
 
 const sliders={
-  speed:['速度',2,700,2,' 字/分'], size:['字号',24,250,2,' px'], line:['行距',1,3,.05,' 倍'],
+  speed:['速度',SPEED.min,SPEED.max,1,' 字/分'], size:['字号',24,250,2,' px'], line:['行距',1,3,.05,' 倍'],
   margin:['左右边距',0,40,1,'%'], opacity:['引导框透明度',0,100,1,'%'],
   guideY:['引导框位置',10,86,1,'%'],
 };
@@ -20,7 +21,7 @@ function control(action,text=false){
   return '<button type="button" class="p-btn p-'+action+'" data-action="'+action+'" aria-label="'+title+'">'+icon(glyph,action==='toggle'?23:19)+(text?'<span>'+title+'</span>':'')+'</button>';
 }
 export const initialPrefs={
-  speed:220,size:76,line:1.5,margin:9,opacity:75,guideY:36,
+  speed:SPEED.initial,size:76,line:1.5,margin:9,opacity:75,guideY:36,
   showGuide:true,mirror:false,hflip:true,vflip:false,screenFull:false,
   theme:'white',font:'mix',editorZoom:22,
 };
@@ -31,6 +32,7 @@ export function preferences(saved={}){
   if(['white','warm','yellow'].includes(saved.theme))p.theme=saved.theme;
   if(['mix','sans','serif'].includes(saved.font))p.font=saved.font;
   if(Number.isFinite(saved.editorZoom))p.editorZoom=clamp(saved.editorZoom,14,44);
+  p.speed=limitSpeed(p.speed);
   p.keys=loadKeys(saved.keys);
   return p;
 }
@@ -57,8 +59,13 @@ export function createPlayer(root,api){
   let words=1,raf=0,prevTime=0,lastUI=0,lastSync=0,lastWrite=0,lastRatio=-1;
   let hold=null,drag=false,hideTimer,layoutId,layoutCache=null,loading=false,progressTimer,editAnchor;
   const ratio=()=>stage.max?stage.y/stage.max:0;
-  const velocity=()=>stage.pace().scale * p.speed / (60*words);
-  const frame=()=>({y:stage.y,rate:playing&&!hold?velocity():0,time:Date.now()});
+  const speedLabel=$('.p-rate b'), speedSlider=$('[data-option=speed]');
+  speedSlider.title='选中后按 ← 或 →，每次微调 1 字/分';
+  let actual=p.speed,speedPress=null;
+  const frame=()=>{
+    const px=playing&&!hold?stage.pace().scale/(60*words):0;
+    return {y:stage.y,rate:px*actual,target:px*p.speed,time:Date.now()};
+  };
   const sendMirror=payload=>{if(output&&ready)send('mirrorSend',payload);};
   const sync=()=>sendMirror({type:'frame',frame:frame()});
   const applyLayout=(progress=ratio(),emit=true)=>{
@@ -103,7 +110,8 @@ export function createPlayer(root,api){
     $('.p-flag').classList.toggle('live',playing);
     for(const [action,[label]] of Object.entries(names)){
       const b=$('.p-'+action);
-      b.title=(action==='toggle'?state:label)+'  '+(action==='back'?'Esc':describe(p.keys,action));
+      const hint=action==='slower'||action==='faster'?' · 每次 '+SPEED.step+' 字/分，长按连续调节':'';
+      b.title=(action==='toggle'?state:label)+hint+'  '+(action==='back'?'Esc':describe(p.keys,action));
     }
     $('.p-full').innerHTML=icon(full?'shrink':'full',19);
     $('.p-full').setAttribute('aria-label',full?'退出全屏':'主屏全屏');
@@ -134,35 +142,68 @@ export function createPlayer(root,api){
   function setPanel(show){
     panel=show;
     root.classList.toggle('no-panel',!show);
-    if(!show)settings.hidden=true;
+    if(!show){speedSlider.blur();settings.hidden=true;}
     reveal();
   }
   function showSettings(open){
     if(open)setPanel(true);
+    else speedSlider.blur();
     settings.hidden=!open;refreshUI();reveal();
+  }
+  function setSpeed(value){
+    if(p.speed===value)return;
+    p.speed=value;
+    if(!playing||hold)actual=value;
+    speedLabel.textContent=value;
+    speedSlider.value=String(value);
+    speedSlider.nextElementSibling.textContent=value+sliders.speed[4];
+  }
+  function tickSpeed(now,finish=false){
+    const {start,dir,at}=speedPress;
+    setSpeed(heldSpeed(start,dir,now-at));
+    if(finish||p.speed===SPEED.min||p.speed===SPEED.max){
+      speedPress=null;
+      updateProgress();
+      api.savePrefs();
+    }
+  }
+  function pressSpeed(dir,code,source){
+    const at=performance.now();
+    speedPress={dir,code,source,at,start:p.speed};
+    tickSpeed(at,!code);
+    if(speedPress){updateProgress();startClock();}
   }
   function animate(now){
     raf=0;
-    if(!loaded||editing||root.hidden||(!playing&&!hold))return;
+    if(!loaded||editing||root.hidden)return;
+    if(speedPress)tickSpeed(now);
+    if(!playing&&!hold&&!speedPress)return;
     const dt=prevTime?clamp((now-prevTime)/1000,0,.1):0;
     prevTime=now;
-    const manual=hold?Math.min(18,.55+Math.pow(Math.max(0,now-hold.at)/580,2.5))*p.size*p.line*hold.dir:0;
-    const rate=hold?manual:velocity();
-    stage.position(stage.y+rate*dt);
-    if(!hold && stage.y>=stage.max-.001){
-      stage.position(stage.max);
-      playing=false;refreshUI();reveal();sync();persist().catch(report);return;
+    if(hold){
+      const manual=Math.min(18,.55+Math.pow(Math.max(0,now-hold.at)/580,2.5))*p.size*p.line*hold.dir;
+      stage.position(stage.y+manual*dt);
+    }else if(playing){
+      const {rate,area}=followSpeed(actual,p.speed,dt);
+      actual=rate;
+      stage.advance(area/(60*words));
+      if(stage.y>=stage.max-.001){
+        stage.position(stage.max);
+        play(false);return;
+      }
     }
     if(now-lastUI>85){updateProgress();lastUI=now;}
-    if(output&&ready&&now-lastSync>(hold?15:42)){sync();lastSync=now;}
-    if(now-lastWrite>5000){persist().catch(report);lastWrite=now;}
+    if((playing||hold)&&output&&ready&&now-lastSync>(hold?15:42)){sync();lastSync=now;}
+    if((playing||hold)&&now-lastWrite>5000){persist().catch(report);lastWrite=now;}
     raf=requestAnimationFrame(animate);
   }
   function startClock(){
     if(!raf){prevTime=0;raf=requestAnimationFrame(animate);}
   }
-  function release(code){
-    if(hold&&(!code||hold.code===code)){
+  function release(code,source){
+    const matches=press=>press&&(!code||press.code===code)&&(!source||press.source===source);
+    if(matches(speedPress))tickSpeed(performance.now(),true);
+    if(matches(hold)){
       hold=null;sync();
       updateProgress();
       if(!playing)persist().catch(report);
@@ -172,6 +213,7 @@ export function createPlayer(root,api){
     release();
     if(on && stage.y>=stage.max-.01)stage.position(0);
     playing=on&&stage.max>0;
+    actual=p.speed;
     prevTime=0;
     if(playing)startClock();
     else {cancelAnimationFrame(raf);raf=0;persist().catch(report);}
@@ -188,7 +230,7 @@ export function createPlayer(root,api){
   function setOutput(on,remember=true){
     if(remember){p.mirror=on;api.savePrefs();}
     if(on!==output){
-      if(!on)release();
+      if(!on)release(null,'mirror');
       output=on;ready=false;
       if(on)send('mirrorOpen',{full:p.screenFull});
       else send('mirrorClose');
@@ -200,6 +242,10 @@ export function createPlayer(root,api){
   }
   function option(k,v){
     if(k==='mirror'){setOutput(v);return;}
+    if(k==='speed'){
+      speedPress=null;
+      setSpeed(limitSpeed(+v));updateProgress();api.savePrefs();return;
+    }
     if(sliders[k]){
       const [,min,max]=sliders[k];
       v=clamp(+v,min,max);
@@ -209,8 +255,7 @@ export function createPlayer(root,api){
     if(k==='screenFull'){
       if(!output&&v)setOutput(true);
       else if(output)send('fullscreen',{target:'mirror',on:v});
-    }else if(k==='speed')sync();
-    else queueLayout();
+    }else queueLayout();
     refreshUI();api.savePrefs();
   }
   async function leave(edit){
@@ -234,7 +279,7 @@ export function createPlayer(root,api){
     }catch(e){editing=false;throw e;}
     finally{loading=false;}
   }
-  function action(name,code=''){
+  function action(name,code='',source='main'){
     if(!loaded||editing||root.hidden||loading)return;
     switch(name){
       case 'escape':
@@ -250,13 +295,13 @@ export function createPlayer(root,api){
       case 'end':play(false);jump(stage.max);persist().catch(report);break;
       case 'up':case 'down':{
         const dir=name==='up'?-1:1;
-        hold={code,dir,at:performance.now()};
+        hold={code,source,dir,at:performance.now()};
         jump(stage.y+dir*p.size*p.line*.34);
         startClock();break;
       }
       case 'prev':case 'next':jump(stage.section(name==='prev'?-1:1));break;
       case 'pageUp':case 'pageDown':jump(stage.y+(name==='pageUp'?-1:1)*root.clientHeight*.78);break;
-      case 'slower':case 'faster':option('speed',p.speed+(name==='slower'?-2:2));break;
+      case 'slower':case 'faster':pressSpeed(name==='slower'?-1:1,code,source);break;
       case 'smaller':case 'larger':option('size',p.size+(name==='smaller'?-2:2));break;
       case 'guide':option('showGuide',!p.showGuide);break;
       case 'mirror':setOutput(!output);break;
@@ -269,11 +314,11 @@ export function createPlayer(root,api){
       case 'help':api.shortcuts();break;
     }
   }
-  function keyData({token,escape,code,repeat}){
+  function keyData({token,escape,code,repeat},source='main'){
     const name=escape?'escape':resolveKey(p.keys,token);
     if(!name)return false;
-    if(repeat&&!['slower','faster','larger','smaller','pageUp','pageDown'].includes(name))return true;
-    action(name,code);
+    if(repeat&&!['larger','smaller','pageUp','pageDown'].includes(name))return true;
+    action(name,code,source);
     return true;
   }
   function key(e){
@@ -295,8 +340,22 @@ export function createPlayer(root,api){
     if(input===seek)jump(Number(input.value)*stage.max/10000);
     else if(input.dataset.option)option(input.dataset.option,input.type==='checkbox'?input.checked:input.value);
   }
+  // Capture keeps the release paired with its button even outside the control.
+  root.addEventListener('pointerdown',e=>{
+    const b=e.target.closest('.p-slower,.p-faster');
+    if(!b||!e.isPrimary||e.button!==0)return;
+    e.preventDefault();
+    b.setPointerCapture(e.pointerId);
+    action(b.dataset.action,'pointer:'+e.pointerId);
+  });
+  for(const event of ['pointerup','pointercancel','lostpointercapture']){
+    root.addEventListener(event,e=>release('pointer:'+e.pointerId,'main'));
+  }
   root.addEventListener('click',e=>{
     const b=e.target.closest('[data-action]');
+    // Real pointer clicks already stepped on press. Enter and assistive clicks
+    // have no pointerdown and still activate the button once.
+    if(e.detail&&b?.matches('.p-slower,.p-faster'))return;
     if(b){action(b.dataset.action);if(e.detail)b.blur();}
     else if(!settings.hidden&&!settings.contains(e.target))showSettings(false);
   });
@@ -305,7 +364,10 @@ export function createPlayer(root,api){
     if(e.target===seek)persist().catch(report);
     if(e.target.matches('select'))e.target.blur();
   });
-  root.addEventListener('pointerup',e=>{if(e.target.matches('input[type=range],input[type=checkbox]'))e.target.blur();});
+  root.addEventListener('pointerup',e=>{
+    // Keep the speed range focused for one-unit arrow adjustments after a drag.
+    if(e.target!==speedSlider&&e.target.matches('input[type=range],input[type=checkbox]'))e.target.blur();
+  });
   root.addEventListener('pointermove',reveal);
   root.addEventListener('wheel',e=>{
     if(settings.contains(e.target))return;
@@ -322,13 +384,15 @@ export function createPlayer(root,api){
   });
   stage.guide.addEventListener('lostpointercapture',()=>{drag=false;});
   $('#p-defaults').onclick=()=>{
+    speedPress=null;
     for(const key of Object.keys(sliders))p[key]=initialPrefs[key];
+    if(!playing||hold)actual=p.speed;
     Object.assign(p,{theme:'white',font:'mix',showGuide:true,hflip:true,vflip:false});
     refreshUI();queueLayout();api.savePrefs();
   };
   window.addEventListener('resize',queueLayout);
-  window.addEventListener('blur',()=>{drag=false;release();});
-  window.addEventListener('keyup',e=>release(e.code),true);
+  window.addEventListener('blur',()=>{drag=false;release(null,'main');});
+  window.addEventListener('keyup',e=>{if(e.code)release(e.code,'main');},true);
   on('mirrorReady',()=>{
     if(output){ready=true;pushContent();}
   });
@@ -338,14 +402,14 @@ export function createPlayer(root,api){
     if(loaded)refreshUI();
   });
   on('mirrorClosed',msg=>{
-    release();
+    release(null,'mirror');
     output=false;ready=false;p.mirror=false;api.savePrefs();
     if(loaded)refreshUI();
     if(msg.error)toast(msg.error,'error');
   });
   on('remote',({data})=>{
-    if(data.action==='blur')return release();
-    if(data.action==='keyup')return release(data.code);
+    if(data.action==='blur')return release(null,'mirror');
+    if(data.action==='keyup')return release(data.code,'mirror');
     if(!output)return;
     if(data.action==='error'){setOutput(false);toast(data.message,'error');return;}
     if(root.hidden||editing||!loaded||modal.open)return;
@@ -357,7 +421,7 @@ export function createPlayer(root,api){
       else {
         const name=resolveKey(p.keys,data.token);
         if(['edit','settings','panel','help'].includes(name))send('focusMain');
-        keyData(data);
+        keyData(data,'mirror');
       }
     }
   });

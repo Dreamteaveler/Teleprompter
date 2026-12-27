@@ -253,3 +253,47 @@ fn purge_never_deletes_an_active_document_or_its_search_entry() {
     assert!(s.get(a["id"].as_i64().unwrap()).is_err());
     assert_eq!(s.get(b["id"].as_i64().unwrap()).unwrap()["title"], "保留");
 }
+
+#[test]
+fn txt_import_preserves_plain_paragraphs_encodings_and_duplicates() {
+    let dir = temp("plain-text");
+    let file = dir.join("中文讲稿.TXT");
+    let text = "中文\r\n\r\nA&B <b>α</b> > 0\r\n";
+    let plain = "<p>中文</p><p><br></p><p>A&amp;B &lt;b&gt;α&lt;/b&gt; &gt; 0</p>";
+    let mut utf16_le = vec![0xff, 0xfe];
+    let mut utf16_be = vec![0xfe, 0xff];
+    for unit in text.encode_utf16() {
+        utf16_le.extend(unit.to_le_bytes());
+        utf16_be.extend(unit.to_be_bytes());
+    }
+    for bytes in [
+        text.as_bytes().to_vec(),
+        format!("\u{feff}{text}").into_bytes(),
+        utf16_le,
+        utf16_be,
+    ] {
+        fs::write(&file, bytes).unwrap();
+        assert_eq!(read_document(&file).unwrap(), plain);
+    }
+    // GBK "中文" followed by one four-byte GB18030 character.
+    fs::write(&file, b"\xd6\xd0\xce\xc4\r\n\x95\x32\x82\x36").unwrap();
+    let mut store = Store::memory().unwrap();
+    let target = folder(&mut store, "课程", None);
+    let mut import = || {
+        import_paths(
+            &mut store,
+            std::slice::from_ref(&file),
+            Some(target),
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap()
+    };
+    assert_eq!(import()["added"], 1);
+    assert_eq!(import()["skipped"], 1);
+    let saved = store.get(1).unwrap();
+    assert_eq!(saved["html"], "<p>中文</p><p>𠀀</p>");
+    assert_eq!(saved["folderId"], target);
+    fs::remove_file(file).unwrap();
+    fs::remove_dir(dir).unwrap();
+}

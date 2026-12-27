@@ -42,6 +42,7 @@ enum Event {
     Deliver(Value),
     Stopped,
     Files(Vec<PathBuf>),
+    FlushWindowDrop,
 }
 struct View {
     browser: WebView,
@@ -86,7 +87,9 @@ fn create_view(
         } else {
             LogicalSize::new(840, 560)
         })
-        .with_drag_and_drop(false)
+        // Tao initializes OLE here, before Wry registers the WebView2 child
+        // targets. CoInitializeEx alone is not sufficient for RegisterDragDrop.
+        .with_drag_and_drop(!mirror)
         .with_window_icon(Icon::from_resource(32512, None).ok())
         .with_taskbar_icon(Icon::from_resource(32512, None).ok());
     let monitor = if let Some(view) = main {
@@ -217,6 +220,7 @@ fn run() -> Result<()> {
     let main = create_view(&events, proxy.clone(), &mut context, None)?;
     let mut second: Option<View> = None;
     let mut dropped = Vec::new();
+    let mut window_drop = Vec::new();
     let mut started = false;
     let mut responsive = false;
     let mut stopping = false;
@@ -262,7 +266,18 @@ fn run() -> Result<()> {
                     main.send(&json!({"type":"mirrorClosed"}));
                 }
             }
-            TaoEvent::UserEvent(Event::Files(paths))=>{
+            // OLE selects one target. Wry reports a batch on the WebView,
+            // while Tao reports one event per path on the native window.
+            TaoEvent::WindowEvent{event:WindowEvent::DroppedFile(path),window_id,..}
+                if window_id==main.window.id()=>{
+                window_drop.push(path);
+                if window_drop.len()==1 {
+                    let _=proxy.send_event(Event::FlushWindowDrop);
+                }
+            }
+            TaoEvent::UserEvent(source @ (Event::Files(_) | Event::FlushWindowDrop))=>{
+                let paths=if let Event::Files(paths)=source {paths}else{std::mem::take(&mut window_drop)};
+                if paths.is_empty(){return;}
                 let count=paths.len();
                 dropped=paths;
                 main.send(&json!({"type":"dropped","count":count}));

@@ -1183,6 +1183,65 @@ def smallcheck():
         say("small console", errors)
 
 
+def filedropcheck():
+    """Require Windows OLE targets before any picker opens, then check TXT.
+
+    This reads the registration flags only. Explorer drag gestures are checked
+    separately so automated runs never move the user's mouse or drop on other apps.
+    """
+    with desktop("filedrop") as (page, proc, _ctx, _errors):
+        main = next(
+            h
+            for h, cls, name, visible in windows(proc.pid)
+            if cls == "Window Class" and name == "提词器" and visible
+        )
+        prop = ctypes.WinDLL("user32").GetPropW
+        prop.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p]
+        prop.restype = ctypes.c_void_p
+
+        def check_targets():
+            # Use the OLE property only as a diagnostic. Never dereference the
+            # returned pointer, which belongs to a different process.
+            def registered(h):
+                return bool(prop(h, "OleDropTargetInterface"))
+
+            children = []
+
+            def collect(h, _):
+                if (
+                    win32gui.IsWindowVisible(h)
+                    and win32process.GetWindowThreadProcessId(h)[1] == proc.pid
+                ):
+                    children.append((win32gui.GetClassName(h), registered(h)))
+
+            win32gui.EnumChildWindows(main, collect, None)
+            say("OLE registration", registered(main), children)
+            assert registered(main) or any(active for _, active in children), (
+                "Missing Windows OLE drop target"
+            )
+
+        total = page.locator(".lib-total")
+        assert total.inner_text() == "0 篇"
+        check_targets()
+        f = base / "中文讲稿.TXT"
+        f.write_text(
+            "第一段，山川湖海。\r\n\r\nA&B，2 < 3，α + β = γ。",
+            encoding="utf-8",
+            newline="",
+        )
+        page.locator('.lib-card[data-act="import-files"]').click()
+        dialog_path(page, proc, f)
+        page.wait_for_selector(".lib-row")
+        assert total.inner_text() == "1 篇"
+        check_targets()
+        page.locator('.lib-row [data-act="edit"]').first.click()
+        page.wait_for_selector("#editor:not([hidden]) #ed-body p")
+        paragraphs = page.locator("#ed-body p").all_text_contents()
+        assert paragraphs == ["第一段，山川湖海。", "", "A&B，2 < 3，α + β = γ。"], (
+            paragraphs
+        )
+
+
 def filesmoke():
     case = "picker" + str(time.time_ns())[-8:]
     with desktop(case) as (page, proc, _ctx, errors):
@@ -1811,6 +1870,7 @@ CASES = {
     "persistence": persistence,
     "bigcheck": bigcheck,
     "smallcheck": smallcheck,
+    "filedropcheck": filedropcheck,
     "filesmoke": filesmoke,
     "realfiles": realfiles,
     "shutdowncheck": shutdowncheck,

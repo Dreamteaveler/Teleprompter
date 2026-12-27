@@ -45,7 +45,7 @@ pub fn from_clipboard(fragment: &str) -> Result<String> {
     );
     Ok(tex(n))
 }
-fn symbol(text: &str) -> String {
+pub(crate) fn symbol(text: &str) -> String {
     let mut s = String::new();
     for c in text.chars() {
         let v = match c {

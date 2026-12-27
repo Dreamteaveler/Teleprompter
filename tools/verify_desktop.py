@@ -1390,34 +1390,136 @@ def realfiles():
         )
 
 
-def docclosecheck():
-    """Explicit, local-only cancellation test with TP_TEST_DOC and desktop Word."""
-    fixture = Path(os.environ["TP_TEST_DOC"]).absolute()
-    source = fixture.read_bytes()
-    assert source.startswith(bytes.fromhex("d0cf11e0a1b11ae1"))
-    sample = base / "中止转换.DOC"
-    sample.write_bytes(source)
-    scratch = Path(os.environ["TEMP"])
-    initial = set(scratch.glob("tp-word-*"))
-    with desktop("doc-close") as (page, proc, _ctx, _errors):
-        page.locator('.lib-card[data-act="import-files"]').click()
-        dialog_path(page, proc, sample)
-        stop = page.get_by_role("button", name="停止导入", exact=True)
-        stop.wait_for()
-        assert "Word" in page.locator(".progress-pane").inner_text()
-        active = set(scratch.glob("tp-word-*")) - initial
-        assert active, "Conversion finished before cancellation could be exercised"
-        stop.click()
-        # desktop() requests quit immediately as the context exits.
-    assert not any(path.exists() for path in active), "DOC scratch copy left on exit"
-    assert sample.read_bytes() == source
-    library = base / "doc-close/data/library.sqlite3"
-    with contextlib.closing(
-        sqlite3.connect(library.as_uri() + "?mode=ro", uri=True)
-    ) as db:
-        assert db.execute("PRAGMA quick_check").fetchone()[0] == "ok"
-        assert db.execute("SELECT COUNT(*) FROM docs").fetchone()[0] == 0
-    say("Cancelled DOC import drained before shutdown")
+def native_doccheck():
+    """Optional binary DOC fixtures and existing, independently saved DOCX controls."""
+    from xml.etree import ElementTree
+
+    samples_dir = Path(os.environ["TP_SAMPLES"]).absolute()
+    controls = Path(os.environ["TP_CONTROLS"]).absolute()
+    corpus = os.environ.get("TP_DOC_CORPUS")
+    fixtures = [
+        (samples_dir / "simple.doc", 0, 0),
+        (samples_dir / "simple-table.doc", 2, 6),
+        (samples_dir / "信息公开申请表.DOC", 15, 43),
+    ]
+    if corpus:
+        fixtures.extend(
+            (Path(corpus).absolute() / name, 0, 0)
+            for name in ("two_images.doc", "equation.doc")
+        )
+
+    def compact(text):
+        return "".join(text.replace("\u200b", "").split())
+
+    for no, (sample, rows, cells) in enumerate(fixtures):
+        case = f"native-doc-{no}"
+        source = sample.read_bytes()
+        assert source.startswith(bytes.fromhex("d0cf11e0a1b11ae1"))
+        expected = None
+        if sample.parent == samples_dir:
+            with zipfile.ZipFile(controls / (sample.stem + ".docx")) as z:
+                xml = ElementTree.fromstring(z.read("word/document.xml"))
+            expected = compact(
+                "".join(
+                    node.text or ""
+                    for node in xml.iter(
+                        "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}t"
+                    )
+                )
+            )
+            assert expected
+
+        def check(page, selector):
+            page.wait_for_selector(selector)
+            body = page.locator(selector).first
+            if expected:
+                assert compact(body.text_content()) == expected, sample.name
+                assert body.locator("tr").count() == rows
+                assert body.locator("td,th").count() == cells
+                if rows == 15:
+                    assert body.locator('td[rowspan="12"]').count()
+                    assert body.locator("td[colspan]").count()
+                    assert body.locator('p[align="center"] strong').count()
+                    table = body.locator("table").first
+                    widths = table.locator("col").evaluate_all(
+                        "cols => cols.map(c => c.style.width)"
+                    )
+                    assert len(widths) == 7 and widths[0] == "7.14%", widths
+                    geometry = table.evaluate("""t => {
+                        const cells = [...t.querySelectorAll('td,th')];
+                        const label = cells.find(c => c.textContent.trim()==='工作单位');
+                        return {
+                            width: t.clientWidth,
+                            overflow: cells.filter(c => c.scrollWidth > c.clientWidth + 2).length,
+                            labelWidth: label.clientWidth,
+                            lineHeight: parseFloat(getComputedStyle(label).lineHeight),
+                            labelHeight: label.querySelector('p').offsetHeight,
+                        };
+                    }""")
+                    say("Table layout", selector, widths, geometry)
+                    assert geometry["overflow"] == 0, geometry
+                    if selector.startswith("#editor"):
+                        assert geometry["labelHeight"] <= geometry["lineHeight"] + 1
+            elif sample.name == "two_images.doc":
+                until(page, f"""(() => {{
+                    const imgs = document.querySelectorAll('{selector} img');
+                    return imgs.length === 2 && [...imgs].every(i =>
+                        i.complete && i.naturalWidth > 0 && i.naturalHeight > 0);
+                }})()""")
+            else:
+                page.wait_for_selector(selector + " .katex")
+                assert body.locator(".math-bad").count() == 0
+                assert body.locator("[data-tex]").first.get_attribute("data-tex") == (
+                    "{a}^{n}+{b}^{n}={c}^{n};n>2"
+                )
+
+        with desktop(case) as (page, proc, _ctx, _errors):
+            assert page.locator(".lib-total").inner_text() == "0 篇"
+            page.locator('.lib-card[data-act="import-files"]').click()
+            dialog_path(page, proc, sample)
+            page.wait_for_selector(".lib-row")
+            assert page.locator(".lib-total").inner_text() == "1 篇"
+            assert page.locator(".lib-txt strong").first.inner_text() == sample.stem
+            page.locator('.lib-row [data-act="edit"]').first.click()
+            check(page, "#editor:not([hidden]) #ed-body")
+            if rows == 15:
+                # A repeated save should preserve valid column widths without
+                # accepting absolute lengths, arbitrary styles, or TD widths.
+                stable, widths, other = page.evaluate("""async () => {
+                    const {cleanHtml} = await import(new URL('./rich.js', location.href).href);
+                    const sample = '<table><colgroup style="color:blue">' +
+                        ['7.14%', '0%', '125%', '10px', '1.111%', 'calc(4% + 8px)', '100%']
+                        .map(w => '<col style="width:' + w + ';color:blue">').join('') +
+                        '</colgroup><tbody><tr><td style="width:80%">A</td></tr></tbody></table>';
+                    const safe = cleanHtml(sample);
+                    const node = document.createElement('div');
+                    node.innerHTML = safe;
+                    return [safe === cleanHtml(safe),
+                        [...node.querySelectorAll('col')].map(c => c.style.width),
+                        node.querySelector('colgroup[style],td[style],col[style*=color]') !== null];
+                }""")
+                assert stable and not other
+                assert widths == ["7.14%", "", "", "", "", "", "100%"]
+            snap(page, case + "-editor")
+            page.keyboard.press("Control+Enter")
+            check(page, "#player:not([hidden]) .stage-script")
+            if rows == 15:
+                page.locator("#p-seek").evaluate("""s => {
+                    s.value = '1100';
+                    s.dispatchEvent(new Event('input', {bubbles:true}));
+                }""")
+                page.wait_for_timeout(250)
+            snap(page, case + "-player")
+        assert sample.read_bytes() == source
+        db_path = base / case / "data/library.sqlite3"
+        with contextlib.closing(
+            sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True)
+        ) as db:
+            assert db.execute("PRAGMA quick_check").fetchone()[0] == "ok"
+            saved = db.execute("SELECT title,source FROM docs").fetchall()
+            assert len(saved) == 1 and saved[0][0] == sample.stem
+            assert Path(saved[0][1]) == sample
+        say("Native DOC picker, editor, reader, stored source OK", sample.name)
 
 
 def shutdowncheck():
@@ -1904,7 +2006,7 @@ CASES = {
     "filesmoke": filesmoke,
     "realfiles": realfiles,
     "shutdowncheck": shutdowncheck,
-    "docclosecheck": docclosecheck,
+    "native_doccheck": native_doccheck,
 }
 
 
@@ -1931,8 +2033,8 @@ def main():
     if not binary.is_file():
         raise FileNotFoundError(binary)
     say("Isolated test folder", base, "binary", binary)
-    # A real binary DOC is converted only when this case is explicitly selected.
-    selection = args.cases or [name for name in CASES if name != "docclosecheck"]
+    # Real DOC samples are supplied separately. Default tests need no corpus.
+    selection = args.cases or [name for name in CASES if name != "native_doccheck"]
     fixtures()
     if any(n in selection for n in ("bigcheck", "smallcheck")):
         seed_library()

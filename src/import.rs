@@ -122,10 +122,7 @@ fn read_cancellable(path: &Path, cancel: &AtomicBool) -> Result<ParsedDocument> 
     ensure!(!cancel.load(Ordering::Relaxed), "已停止导入");
     let ext = extension(path);
     if ext == "doc" {
-        #[cfg(windows)]
         return crate::legacy_word::read(path, cancel);
-        #[cfg(not(windows))]
-        bail!("旧版 DOC 需要 Windows 桌面版 Word，请先另存为 DOCX");
     }
     let html = if ext == "docx" {
         crate::word::read_docx(path)?
@@ -324,11 +321,10 @@ pub fn import_paths(
         if cancel.load(Ordering::Relaxed) {
             break;
         }
-        let legacy = extension(file) == "doc";
-        if legacy || index == 0 || last.elapsed().as_millis() >= 160 {
+        if index == 0 || last.elapsed().as_millis() >= 160 {
             let name = file.file_name().unwrap_or_default().to_string_lossy();
-            let label = if legacy {
-                format!("正在用 Word 转换 {name}…")
+            let label = if extension(file) == "doc" {
+                format!("正在读取旧版 DOC　{name}…")
             } else {
                 name.into_owned()
             };

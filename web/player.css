@@ -19,6 +19,7 @@
 .stage-script.rich td p,.stage-script.rich th p{margin:0}
 /* The mirror shares this surface. Controls never tint the reading canvas. */
 .stage-script.rich th{background:#000;border-bottom-color:currentColor}
+.stage-script.rich table:has(>colgroup>col[style]:nth-child(4))>*>tr>:is(th,td){min-width:0;padding-left:.12em;padding-right:.12em}
 .stage-script.rich blockquote{border-color:currentColor}
 .stage-script.rich .math-bad{color:inherit;background:none;text-decoration:underline dotted;text-underline-offset:.16em}
 /* Keep ink selectors weaker than highlights, even on Word's nested font tags. */

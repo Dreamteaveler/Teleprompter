@@ -2166,7 +2166,6 @@ dependencies = [
  "serde_json",
  "tao",
  "tauri-winres",
- "windows",
  "wry",
  "zip",
 ]

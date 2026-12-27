@@ -144,7 +144,7 @@ export async function start(){
       body.append(logs);
       await dialog({title:'导入结果',body,ok:'知道了',cancel:'',wide:true});
     }else if(!added&&!skipped&&!cancelled){
-      toast('未找到可导入的稿件。支持 DOCX、TXT、Markdown 和旧版 DOC（需桌面版 Word）。','info');
+      toast('未找到可导入的稿件。支持 DOC、DOCX、TXT 和 Markdown。','info');
     }else toast(line1,added?'success':'info');
   }
   const library=createLibrary(roots.library,{

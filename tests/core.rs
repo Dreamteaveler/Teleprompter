@@ -327,52 +327,133 @@ fn invalid_doc_is_reported_without_hiding_other_files() {
     fs::remove_dir_all(dir).unwrap();
 }
 
-#[cfg(windows)]
 #[test]
-#[ignore = "Requires desktop Word and a local binary .doc with an independently converted .docx"]
-fn real_binary_doc_matches_docx_and_preserves_source() {
-    let source = PathBuf::from(std::env::var_os("TP_TEST_DOC").expect("set TP_TEST_DOC"));
-    let control = PathBuf::from(std::env::var_os("TP_TEST_DOCX").expect("set TP_TEST_DOCX"));
-    let bytes = fs::read(source).unwrap();
-    assert!(bytes.starts_with(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"));
-    let expected = read_document(&control).unwrap();
-    assert!(!expected.trim().is_empty());
+#[ignore = "Set TP_SAMPLES and TP_CONTROLS to local DOC and independent DOCX fixtures"]
+fn real_binary_doc_import_keeps_content_and_layout_without_office() {
+    use teleprompter::db::plain_text;
+    let source = PathBuf::from(std::env::var_os("TP_SAMPLES").expect("set TP_SAMPLES"));
+    let controls = PathBuf::from(std::env::var_os("TP_CONTROLS").expect("set TP_CONTROLS"));
+    let compact = |html: &str| plain_text(html).split_whitespace().collect::<String>();
     let dir = temp("binary-word");
-    let file = dir.join("旧版 讲稿.DOC");
-    let adjacent = file.with_extension("docx");
-    fs::write(&file, &bytes).unwrap();
-    fs::write(&adjacent, b"do not overwrite").unwrap();
-    let mut store = Store::memory().unwrap();
-    let target = folder(&mut store, "导入目标", None);
-    let mut import = || {
-        import_paths(
-            &mut store,
-            std::slice::from_ref(&file),
-            Some(target),
-            &AtomicBool::new(false),
-            |_| {},
-        )
-        .unwrap()
-    };
-    let result = import();
-    assert_eq!(result["added"], 1, "{result}");
-    let warnings = result["warnings"].as_array().unwrap();
-    if std::env::var_os("TP_EXPECT_TABLE_WARNING").is_some() {
-        assert_eq!(warnings.len(), 1, "{result}");
-        assert!(warnings[0].as_str().unwrap().contains("表格"));
-    } else {
-        assert!(warnings.is_empty(), "{result}");
+    for (name, table) in [
+        ("simple.doc", false),
+        ("simple-table.doc", true),
+        ("信息公开申请表.DOC", true),
+    ] {
+        let bytes = fs::read(source.join(name)).unwrap();
+        let file = dir.join("旧版 讲稿.DOC");
+        let adjacent = file.with_extension("docx");
+        fs::write(&file, &bytes).unwrap();
+        fs::write(&adjacent, b"do not overwrite").unwrap();
+        let mut store = Store::memory().unwrap();
+        let target = folder(&mut store, "导入目标", None);
+        let mut import = || {
+            import_paths(
+                &mut store,
+                std::slice::from_ref(&file),
+                Some(target),
+                &AtomicBool::new(false),
+                |value| {
+                    let label = value["name"].as_str().unwrap();
+                    assert!(
+                        !label.contains("用 Word") && !label.contains("转换"),
+                        "{label}"
+                    );
+                },
+            )
+            .unwrap()
+        };
+        let result = import();
+        assert_eq!(result["added"], 1, "{name} {result}");
+        assert_eq!(result["warnings"], json!([]), "{name} {result}");
+        assert_eq!(import()["skipped"], 1);
+        let saved = store.get(1).unwrap();
+        let actual = saved["html"].as_str().unwrap();
+        let reference = read_document(&controls.join(name).with_extension("docx")).unwrap();
+        assert_eq!(compact(actual), compact(&reference), "{name}");
+        assert_eq!(actual.contains("<table>"), table, "{name}");
+        if name == "simple-table.doc" {
+            assert_eq!(actual.matches("<tr>").count(), 2);
+            assert_eq!(actual.matches("<td").count(), 6);
+        }
+        if name.ends_with(".DOC") {
+            assert_eq!(actual.matches("<tr>").count(), 15);
+            assert_eq!(actual.matches("<td").count(), 43);
+            assert_eq!(actual.matches("<col ").count(), 7);
+            assert!(actual.contains(r#"<col style="width:7.14%">"#));
+            assert!(actual.contains("colspan=") && actual.contains("rowspan="));
+            assert!(actual.contains(r#"align="center""#) && actual.contains("<strong>"));
+        }
+        assert_eq!(saved["title"], "旧版 讲稿");
+        assert_eq!(saved["folderId"], target);
+        assert!(store.get(2).is_err());
+        assert_eq!(fs::read(&file).unwrap(), bytes);
+        assert_eq!(fs::read(adjacent).unwrap(), b"do not overwrite");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
     }
-    let repeated = import();
-    assert_eq!(repeated["skipped"], 1);
-    assert!(repeated["warnings"].as_array().unwrap().is_empty());
-    let saved = store.get(1).unwrap();
-    assert_eq!(saved["title"], "旧版 讲稿");
-    assert_eq!(saved["folderId"], target);
-    assert_eq!(saved["html"], expected);
-    assert!(store.get(2).is_err());
-    assert_eq!(fs::read(file).unwrap(), bytes);
-    assert_eq!(fs::read(adjacent).unwrap(), b"do not overwrite");
-    assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+#[ignore = "Set TP_DOC_CORPUS to the Apache POI binary Word fixtures"]
+fn binary_doc_corpus_covers_common_layouts_and_older_files() {
+    let root = PathBuf::from(std::env::var_os("TP_DOC_CORPUS").expect("set TP_DOC_CORPUS"));
+    let sample = |name: &str| {
+        let path = root.join(format!("{name}.doc"));
+        let source = fs::read(&path).unwrap();
+        let html = read_document(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(fs::read(&path).unwrap(), source);
+        html
+    };
+    let tables = |name, rows, cells| {
+        let html = sample(name);
+        assert_eq!(html.matches("<tr>").count(), rows, "{name}");
+        assert_eq!(html.matches("<td").count(), cells, "{name}");
+        html
+    };
+    assert!(tables("innertable", 5, 13).matches("<table>").count() == 2);
+    assert!(tables("table-merges", 4, 11).contains("colspan=\"5\""));
+    tables("simple-table2", 3, 9);
+    let h = sample("HeaderFooterUnicode");
+    assert!(h.contains("Molière") && h.contains("€") && h.contains("<em>"));
+    assert!(h.contains("<h1>") && h.contains("<strong>"));
+    let h = sample("hyperlink");
+    assert!(h.contains("<u>Hyperlink text</u>") && !h.contains("HYPERLINK"));
+    assert_eq!(sample("footnote").trim(), "<p>Test text</p>");
+    let field = sample("test-fields");
+    assert!(field.contains("19/11/2010") && !field.contains("CREATEDATE"));
+    assert!(field.contains("Field in text box: 2") && !field.contains("EDITTIME"));
+    assert!(!field.contains("Textbox in header") && !field.contains("Field in comment"));
+    assert!(!field.contains("未能导入"));
+    assert!(sample("simple-list").contains("3.\u{a0}Third item"));
+    let h = sample("Lists");
+    assert!(h.contains("✓\u{a0}Tick") && h.contains("2.2.2.1.\u{a0}OL"));
+    assert!(h.contains("\u{3000}Indented twice"));
+    let math = sample("equation");
+    assert!(math.contains(r#"data-tex="{a}^{n}+{b}^{n}={c}^{n};n&gt;2""#));
+    assert!(!math.contains("未能导入") && !math.contains("EMBED"));
+    let pictures = sample("two_images");
+    assert_eq!(pictures.matches("<img ").count(), 2);
+    assert!(
+        pictures.contains("data:image/jpeg;base64,/9j/")
+            && pictures.contains("data:image/png;base64,iVBOR")
+    );
+    for name in ["PngPicture", "Picture_Alternative_Text"] {
+        assert!(
+            sample(name).contains("data:image/png;base64,iVBOR"),
+            "{name}"
+        );
+    }
+    let floating = sample("FloatingPictures");
+    assert!(floating.matches("<img ").count() >= 19);
+    assert!(floating.contains("EMF 预览未能导入"));
+    let objects = sample("testPictures");
+    assert!(objects.matches("<img ").count() >= 5 && objects.contains("WMF 矢量图未能导入"));
+    assert!(objects.contains("<strong>Caption</strong>"));
+    assert_eq!(objects.matches("未能导入，请检查原稿").count(), 2);
+    assert!(sample("Word6").contains("jumps over the lazy dog"));
+    let older = sample("Word95");
+    assert!(older.contains(r##"<font color="#ff0000">RED</font>"##));
+    assert!(older.contains(r##"<font color="#0000ff"><strong>BLUE BOLD</strong>"##));
+    assert!(older.contains("<sup>th</sup>"));
 }

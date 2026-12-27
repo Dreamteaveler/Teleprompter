@@ -297,3 +297,82 @@ fn txt_import_preserves_plain_paragraphs_encodings_and_duplicates() {
     fs::remove_file(file).unwrap();
     fs::remove_dir(dir).unwrap();
 }
+
+#[test]
+fn invalid_doc_is_reported_without_hiding_other_files() {
+    let dir = temp("not-word");
+    let bad = dir.join("错误.DOC");
+    fs::write(&bad, b"plain text with the wrong extension").unwrap();
+    fs::write(dir.join("~$锁定.doc"), b"not a document").unwrap();
+    fs::write(dir.join("正常.txt"), "这篇仍要导入").unwrap();
+    let mut store = Store::memory().unwrap();
+    let result = import_paths(
+        &mut store,
+        std::slice::from_ref(&dir),
+        None,
+        &AtomicBool::new(false),
+        |_| {},
+    )
+    .unwrap();
+    assert_eq!(result["total"], 2);
+    assert_eq!(result["added"], 1);
+    assert_eq!(result["errors"].as_array().unwrap().len(), 1);
+    let error = result["errors"][0].as_str().unwrap();
+    assert!(
+        error.contains("错误.DOC") && !error.contains("%1"),
+        "{error}"
+    );
+    assert_eq!(store.get(1).unwrap()["title"], "正常");
+    assert!(store.get(2).is_err());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "Requires desktop Word and a local binary .doc with an independently converted .docx"]
+fn real_binary_doc_matches_docx_and_preserves_source() {
+    let source = PathBuf::from(std::env::var_os("TP_TEST_DOC").expect("set TP_TEST_DOC"));
+    let control = PathBuf::from(std::env::var_os("TP_TEST_DOCX").expect("set TP_TEST_DOCX"));
+    let bytes = fs::read(source).unwrap();
+    assert!(bytes.starts_with(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"));
+    let expected = read_document(&control).unwrap();
+    assert!(!expected.trim().is_empty());
+    let dir = temp("binary-word");
+    let file = dir.join("旧版 讲稿.DOC");
+    let adjacent = file.with_extension("docx");
+    fs::write(&file, &bytes).unwrap();
+    fs::write(&adjacent, b"do not overwrite").unwrap();
+    let mut store = Store::memory().unwrap();
+    let target = folder(&mut store, "导入目标", None);
+    let mut import = || {
+        import_paths(
+            &mut store,
+            std::slice::from_ref(&file),
+            Some(target),
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap()
+    };
+    let result = import();
+    assert_eq!(result["added"], 1, "{result}");
+    let warnings = result["warnings"].as_array().unwrap();
+    if std::env::var_os("TP_EXPECT_TABLE_WARNING").is_some() {
+        assert_eq!(warnings.len(), 1, "{result}");
+        assert!(warnings[0].as_str().unwrap().contains("表格"));
+    } else {
+        assert!(warnings.is_empty(), "{result}");
+    }
+    let repeated = import();
+    assert_eq!(repeated["skipped"], 1);
+    assert!(repeated["warnings"].as_array().unwrap().is_empty());
+    let saved = store.get(1).unwrap();
+    assert_eq!(saved["title"], "旧版 讲稿");
+    assert_eq!(saved["folderId"], target);
+    assert_eq!(saved["html"], expected);
+    assert!(store.get(2).is_err());
+    assert_eq!(fs::read(file).unwrap(), bytes);
+    assert_eq!(fs::read(adjacent).unwrap(), b"do not overwrite");
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+    fs::remove_dir_all(dir).unwrap();
+}

@@ -23,6 +23,12 @@ zip = { version = "2.4", default-features = false, features = ["deflate"] }
 [target.'cfg(windows)'.dependencies]
 rfd = { version = "0.15", default-features = false }
 tao = { version = "=0.35.3", default-features = false, features = ["rwh_06"] }
+windows = { version = "0.61", features = [
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Ole",
+    "Win32_System_Variant",
+] }
 wry = { version = "=0.55.1", default-features = false, features = ["protocol"] }
 
 [build-dependencies]

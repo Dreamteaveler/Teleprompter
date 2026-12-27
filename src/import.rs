@@ -110,14 +110,37 @@ pub fn markdown(text: &str, base: Option<&Path>) -> Result<String> {
     ensure!(!exceeded && out.len() <= MAX_HTML, "图文大小超过 48 MiB");
     Ok(out)
 }
+pub(crate) struct ParsedDocument {
+    pub html: String,
+    pub flattened_table: bool,
+}
+
 pub fn read_document(path: &Path) -> Result<String> {
+    Ok(read_cancellable(path, &AtomicBool::new(false))?.html)
+}
+fn read_cancellable(path: &Path, cancel: &AtomicBool) -> Result<ParsedDocument> {
+    ensure!(!cancel.load(Ordering::Relaxed), "已停止导入");
     let ext = extension(path);
-    if ext == "docx" {
-        return crate::word::read_docx(path);
+    if ext == "doc" {
+        #[cfg(windows)]
+        return crate::legacy_word::read(path, cancel);
+        #[cfg(not(windows))]
+        bail!("旧版 DOC 需要 Windows 桌面版 Word，请先另存为 DOCX");
     }
+    let html = if ext == "docx" {
+        crate::word::read_docx(path)?
+    } else {
+        read_text(path, &ext)?
+    };
+    Ok(ParsedDocument {
+        html,
+        flattened_table: false,
+    })
+}
+fn read_text(path: &Path, ext: &str) -> Result<String> {
     ensure!(
-        matches!(ext.as_str(), "txt" | "md" | "markdown"),
-        "支持 Word (.docx)、TXT 与 Markdown"
+        matches!(ext, "txt" | "md" | "markdown"),
+        "支持 Word (.docx、.doc)、TXT 与 Markdown"
     );
     let text = decode(&read_small(path, 10 << 20)?)?;
     ensure!(!text.contains('\0'), "文件包含无效字符，可能不是文本");
@@ -175,7 +198,10 @@ fn gather(
             .to_string_lossy()
             .starts_with("~$")
             && (depth == 0
-                || matches!(extension(path).as_str(), "docx" | "txt" | "md" | "markdown"))
+                || matches!(
+                    extension(path).as_str(),
+                    "docx" | "doc" | "txt" | "md" | "markdown"
+                ))
         {
             files.push(path.to_owned());
         }
@@ -211,14 +237,19 @@ fn import_one(
     file: &Path,
     root: Option<&Path>,
     target: Option<i64>,
-) -> Result<(bool, bool)> {
+    cancel: &AtomicBool,
+) -> Result<(bool, Option<&'static str>)> {
     let title = file.file_stem().unwrap_or_default().to_string_lossy();
-    let html = read_document(file)?;
+    let ParsedDocument {
+        html,
+        flattened_table,
+    } = read_cancellable(file, cancel)?;
+    ensure!(!cancel.load(Ordering::Relaxed), "已停止导入");
     ensure!(!html.trim().is_empty(), "文档为空");
     let src = file.to_string_lossy();
     let tx = batch.savepoint()?;
     if source_matches(&tx, &src, &html)? {
-        return Ok((false, false));
+        return Ok((false, None));
     }
     let mut folder = target;
     if let Some(base) = root
@@ -241,10 +272,14 @@ fn import_one(
     }
     insert(&tx, &title, &html, folder, Some(&src))?;
     tx.commit()?;
-    Ok((
-        true,
-        html.contains("未能导入，请检查原稿") || html.contains(r#"src="""#),
-    ))
+    let missing_media = html.contains("未能导入，请检查原稿") || html.contains(r#"src="""#);
+    let warning = match (flattened_table, missing_media) {
+        (true, true) => Some("表格已转成段落，部分图片或嵌入对象未导入，请核对原稿"),
+        (true, false) => Some("表格已转成段落，请对照原稿核对行列顺序"),
+        (false, true) => Some("部分插图或嵌入对象未导入"),
+        (false, false) => None,
+    };
+    Ok((true, warning))
 }
 pub fn import_paths(
     store: &mut Store,
@@ -289,10 +324,15 @@ pub fn import_paths(
         if cancel.load(Ordering::Relaxed) {
             break;
         }
-        if index == 0 || last.elapsed().as_millis() >= 160 {
-            notify(
-                json!({"total":files.len(),"done":index,"name":file.file_name().unwrap_or_default().to_string_lossy()}),
-            );
+        let legacy = extension(file) == "doc";
+        if legacy || index == 0 || last.elapsed().as_millis() >= 160 {
+            let name = file.file_name().unwrap_or_default().to_string_lossy();
+            let label = if legacy {
+                format!("正在用 Word 转换 {name}…")
+            } else {
+                name.into_owned()
+            };
+            notify(json!({"total":files.len(),"done":index,"name":label}));
             last = std::time::Instant::now();
         }
         if index > 0 && (index % 64 == 0 || checkpoint.elapsed().as_millis() >= 950) {
@@ -302,14 +342,15 @@ pub fn import_paths(
                 .transaction_with_behavior(TransactionBehavior::Immediate)?;
             checkpoint = std::time::Instant::now();
         }
-        match import_one(&mut batch, file, root, folder) {
+        match import_one(&mut batch, file, root, folder, cancel) {
             Ok((true, warning)) => {
                 added += 1;
-                if warning {
-                    warnings.push(format!("{} · 部分插图或嵌入对象未导入", file.display()));
+                if let Some(message) = warning {
+                    warnings.push(format!("{} · {message}", file.display()));
                 }
             }
             Ok((false, _)) => skipped += 1,
+            Err(_) if cancel.load(Ordering::Relaxed) => break,
             Err(e) => errors.push(format!("{} · {e:#}", file.display())),
         }
     }

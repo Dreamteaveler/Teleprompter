@@ -1390,6 +1390,36 @@ def realfiles():
         )
 
 
+def docclosecheck():
+    """Explicit, local-only cancellation test with TP_TEST_DOC and desktop Word."""
+    fixture = Path(os.environ["TP_TEST_DOC"]).absolute()
+    source = fixture.read_bytes()
+    assert source.startswith(bytes.fromhex("d0cf11e0a1b11ae1"))
+    sample = base / "中止转换.DOC"
+    sample.write_bytes(source)
+    scratch = Path(os.environ["TEMP"])
+    initial = set(scratch.glob("tp-word-*"))
+    with desktop("doc-close") as (page, proc, _ctx, _errors):
+        page.locator('.lib-card[data-act="import-files"]').click()
+        dialog_path(page, proc, sample)
+        stop = page.get_by_role("button", name="停止导入", exact=True)
+        stop.wait_for()
+        assert "Word" in page.locator(".progress-pane").inner_text()
+        active = set(scratch.glob("tp-word-*")) - initial
+        assert active, "Conversion finished before cancellation could be exercised"
+        stop.click()
+        # desktop() requests quit immediately as the context exits.
+    assert not any(path.exists() for path in active), "DOC scratch copy left on exit"
+    assert sample.read_bytes() == source
+    library = base / "doc-close/data/library.sqlite3"
+    with contextlib.closing(
+        sqlite3.connect(library.as_uri() + "?mode=ro", uri=True)
+    ) as db:
+        assert db.execute("PRAGMA quick_check").fetchone()[0] == "ok"
+        assert db.execute("SELECT COUNT(*) FROM docs").fetchone()[0] == 0
+    say("Cancelled DOC import drained before shutdown")
+
+
 def shutdowncheck():
     with desktop("shutdown") as (page, proc, _ctx, _errors):
         # Simulate closing the window immediately after the last queued IPC write.
@@ -1874,6 +1904,7 @@ CASES = {
     "filesmoke": filesmoke,
     "realfiles": realfiles,
     "shutdowncheck": shutdowncheck,
+    "docclosecheck": docclosecheck,
 }
 
 
@@ -1900,7 +1931,8 @@ def main():
     if not binary.is_file():
         raise FileNotFoundError(binary)
     say("Isolated test folder", base, "binary", binary)
-    selection = args.cases or list(CASES)
+    # A real binary DOC is converted only when this case is explicitly selected.
+    selection = args.cases or [name for name in CASES if name != "docclosecheck"]
     fixtures()
     if any(n in selection for n in ("bigcheck", "smallcheck")):
         seed_library()

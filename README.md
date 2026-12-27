@@ -25,13 +25,14 @@ Windows 桌面提词器，适合课程录制、演讲和直播。2.0 使用 Rust
 - **重复导入**。从同一路径再次导入内容相同的文档会跳过。源文档有变化或库内稿件已被编辑时，导入会保留已有稿件，便于核对。移动或更名后的源文件可能被视为新来源。
 - **备份**。右上角 **更多操作 → 备份稿库** 保存为新的 `.sqlite3` 文件，生成后做 SQLite 完整性检查。将备份导入当前库会合并稿件和文件夹。需要恢复整套设置和进度时，先退出程序，备份当前数据，再把整库备份放到程序旁的 `data/library.sqlite3` 位置。
 - **带走稿库**。关闭程序后，复制 `提词器.exe` 和旁边的整个 `data` 目录即可。仅分享空白程序时只发 EXE。不要在两台机器上同时打开同一份稿库。稿库是本地 SQLite 文件，包含原文、图片和来源路径，请妥善保管。
-- 需要 Windows x64 和可用的 Microsoft Edge WebView2 Runtime。便携构建已静态链接 C 运行库，无需安装 Python、Node、Office 或 Qt。WebView2 的运行缓存默认放在 `%LOCALAPPDATA%/Teleprompter/WebView`，可用环境变量 `TELEPROMPTER_CACHE` 指定其他位置。缓存无需随稿库拷贝。
+- 需要 Windows x64 和可用的 Microsoft Edge WebView2 Runtime。便携构建已静态链接 C 运行库。正常提词及导入 DOCX、TXT、Markdown 无需安装 Python、Node、Office 或 Qt。仅旧版 DOC 转换需要本机可用的桌面版 Microsoft Word。WebView2 的运行缓存默认放在 `%LOCALAPPDATA%/Teleprompter/WebView`，可用环境变量 `TELEPROMPTER_CACHE` 指定其他位置。缓存无需随稿库拷贝。
 
 ## 公式、插图与表格
 
 | 输入方式 | 操作和范围 |
 | --- | --- |
-| Word | 支持 `.docx` 正文、标题、常用字符格式、Word 原生公式、内嵌位图、表格和常见合并单元格。旧版 `.doc` 请先转存为 `.docx`。 |
+| Word | 支持 `.docx` 正文、标题、常用字符格式、Word 原生公式、内嵌位图、表格和常见合并单元格。 |
+| 旧版 Word | 通过 **导入文件**、**导入文件夹** 或拖放选择 Word 97–2003 二进制 `.doc`。程序在后台用桌面版 Word 将临时副本另存为 `.docx`，再通过同一套 Word 解析器导入。稿件沿用原文件名和来源路径，保留原件及旁边的同名文件。 |
 | 公式 | 点击工具栏 **公式**，或按 **Ctrl + Shift + M**。可选行内或独立一行，支持分式、积分、根式、上下标、矩阵、分段函数等模板。单击公式可修改源码。 |
 | 数学和化学 | 可写 `$E=mc^2$`、`$$\frac{a}{b}$$`、`\(x_i\)` 和 `\[\sum_i x_i\]`。化学反应示例为 `$\ce{2H2 + O2 -> 2H2O}$`。直接键入的定界文本会在进入提词或重新打开稿件时排版。 |
 | 特殊字符 | **符号** 提供希腊字母、集合关系、微积分、箭头、科学单位与上下标。希腊字母等也可直接作为文本输入。 |
@@ -39,6 +40,8 @@ Windows 桌面提词器，适合课程录制、演讲和直播。2.0 使用 Rust
 | 表格 | 插入后点击单元格可增删行列、删除表格。含合并单元格的表格可改文字，结构编辑限普通表格。 |
 | Markdown 与 TXT | 导入 `.md`、`.markdown`、`.txt`，支持 UTF-8、带 BOM 的 UTF-16 和常见 GB18030 文本。TXT 按纯文本分段，保留空行及原文中的特殊符号。Markdown 支持表格、公式和文档目录内的相对路径图片。编辑器 **M↓** 可排版选中文字或输入的 Markdown。 |
 | 导出 | 选择离线网页可保留图片、表格和 MathML 公式，使用支持 MathML 的浏览器查看。选择纯文本会保留公式源码并用标记代替插图。导出使用新文件名以保护已有文件。 |
+
+旧版 DOC 转换时会显示进度。点 **停止导入** 后，需要稍等 Word 完成当前操作并清理副本。没有桌面版 Word 时，先在有 Word 的电脑上另存为 `.docx`。密码保护或文件损坏会单独提示，已成功的稿件保留。若提示表格已转成段落，请对照原稿确认行列的阅读顺序。
 
 Word 文件按提词阅读顺序重排。复杂浮动排版、SmartArt、旧 MathType/OLE、WMF/EMF、手写公式图片和部分特殊公式可能无法还原。程序不对截图进行公式识别，不自动下载外链图片。遇到提示或原样显示的 LaTeX，请对照原稿确认。建议正式录制前预演公式较长和表格较宽的段落。
 
@@ -80,6 +83,7 @@ python -B -X utf8 tools/build.py --offline --check --desktop
 - 构建默认在 `H:/CodexTemp/TeleprompterRust` 缓存，可通过 `--scratch` 指定构建目录。使用 `--build-only` 可保留原发布目录。构建脚本只更新正式 EXE，已有版本先按原路径进入 `Backup`。
 - `--check` 使用 rustfmt、Clippy、Cargo 测试与 Node.js 24 的语法、按键和调速测试。`--desktop` 额外需要 Python 的 Playwright、pywin32 以及可交互桌面，仅打开独立临时副本。自动化端口只对该测试实例的本机回环地址启用。
 - `tools/verify_desktop.py` 支持指定 `--binary`、`--cases` 和本机对照样稿 `--corpus`。默认生成测试用 Word、图片、旧稿库和万篇索引，不使用真实稿库。测试目录会保留截图、结果和测试稿库，用完可清理。
+- 旧版 DOC 实测需有桌面版 Word。把 `TP_TEST_DOC` 和 `TP_TEST_DOCX` 分别指向真实二进制 DOC 与独立另存的 DOCX，用 `cargo test --locked --offline --test core real_binary_doc -- --ignored` 比较两份稿件的导入结果。如预期表格转成段落，另设 `TP_EXPECT_TABLE_WARNING=1`。设置 `TP_TEST_DOC` 后可用 `python -B -X utf8 tools/verify_desktop.py --cases docclosecheck` 测试中止转换后立即退出。普通测试不会自动打开旧版 DOC。
 - `tools/verify_startup.py` 可在不加调试端口的情况下比较空库和万篇库的启动耗时，并记录本次进程的窗口及子进程。先运行带 `--desktop` 的构建准备测试数据生成器，另需安装 psutil、pywin32 和 uiautomation。可通过 `--library` 指定已关闭的测试库。
 - 旧版 Python / PyQt 文件和旧构建入口保留用于兼容核对。新版以 `Cargo.toml`、`src/`、`web/` 和 `tools/build.py` 为准。
 

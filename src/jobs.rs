@@ -71,7 +71,7 @@ fn process(
             let files = match cmd {
                 "importFiles" => picker
                     .set_title("导入稿件")
-                    .add_filter("稿件", &["docx", "txt", "md", "markdown"])
+                    .add_filter("稿件", &["docx", "doc", "txt", "md", "markdown"])
                     .pick_files()
                     .unwrap_or_default(),
                 "importFolder" => picker

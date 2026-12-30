@@ -27,6 +27,7 @@ import zipfile
 import zlib
 from pathlib import Path
 
+import win32api
 import win32con
 import win32gui
 import win32process
@@ -731,6 +732,248 @@ def themecheck():
             "Dark library and editor, monochrome reading and mirror, original colors retained"
         )
         assert not errors
+
+
+def panelcheck():
+    """Exercise the visible controller against an actual secondary WebView."""
+    with desktop("panel") as (page, proc, ctx, _errors):
+        L = page.locator
+        L('.lib-side [data-act="sample"]').click()
+        page.wait_for_selector(
+            "#player:not([hidden]):not([aria-busy]) .stage-script .katex"
+        )
+        page.wait_for_timeout(280)
+
+        def pressed(selector):
+            return L(selector).get_attribute("aria-pressed") == "true"
+
+        def expect_output(opened, full):
+            until(
+                page,
+                f"""() => {{
+                    const expected = {json.dumps([opened, full])};
+                    return ['mirror', 'screenFull'].every((key, i) =>
+                        document.querySelector('.p-' + key).ariaPressed === String(expected[i])
+                        && document.querySelector('[data-option=' + key + ']').checked === expected[i]);
+                }}""",
+            )
+
+        def check_layout():
+            overflow = page.evaluate("""() => {
+              const problems = [];
+              for (const sel of ['.p-actions','.p-bottom','.p-seekrow','.p-drawer','.p-setbody',
+                                  '.p-group','.p-slider','.p-switch','.p-bottom button','.p-drawer select']) {
+                for (const node of document.querySelectorAll(sel)) {
+                  const r = node.getBoundingClientRect();
+                  if (!r.width || node.scrollWidth > node.clientWidth + 1 ||
+                      r.x < 0 || r.right > innerWidth || r.y < 0 || r.bottom > innerHeight) {
+                    problems.push([sel, node.className, r.toJSON(), node.scrollWidth,node.clientWidth]);
+                  }
+                  if (node.matches('button,select') &&
+                      !node.contains(document.elementFromPoint(r.x+r.width/2, r.y+r.height/2))) {
+                    problems.push([sel, node.className, 'covered by',
+                        document.elementFromPoint(r.x+r.width/2, r.y+r.height/2)?.className]);
+                  }
+                }
+              }
+              const panel = document.querySelector('.p-drawer').getBoundingClientRect();
+              const dock = document.querySelector('.p-bottom').getBoundingClientRect();
+              // The panel shares one border with the dock. Fractional DPI rounds its edges.
+              if (Math.abs(panel.bottom-dock.y)>1.1 || Math.abs(panel.width-dock.width)>1.1)
+                problems.push(['dock',panel.toJSON(),dock.toJSON()]);
+              if (document.querySelector('.p-actions').getBoundingClientRect().height>50)
+                problems.push(['controls wrapped',innerWidth]);
+              return problems;
+            }""")
+            assert not overflow, overflow
+            for action, label in (
+                ("guide", "引导框"),
+                ("settings", "控制面板"),
+                ("mirror", "镜像输出"),
+                ("full", "主屏全屏"),
+                ("screenFull", "镜像全屏"),
+            ):
+                b = L(".p-bottom .p-" + action)
+                assert b.is_visible() and b.inner_text().strip() == label
+                assert b.locator("span").is_visible()
+
+        def output_screen():
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline:
+                for tab in ctx.pages:
+                    if "mirror.html" in tab.url:
+                        tab.wait_for_selector(".stage-script .katex", timeout=13000)
+                        assert tab.locator(".p-bottom,.p-drawer,.p-header").count() == 0
+                        return tab
+                page.wait_for_timeout(100)
+            raise AssertionError("没有打开镜像窗口")
+
+        def window_state(tab, full):
+            is_full = """() => Math.abs(innerWidth-screen.width)<=1 &&
+                        Math.abs(innerHeight-screen.height)<=1"""
+            until(tab, "(" + is_full + ")() === " + json.dumps(full))
+            say(
+                "panel screen",
+                tab.url,
+                tab.evaluate("[innerWidth,innerHeight,screen.width,screen.height]"),
+            )
+
+        def check_monitors():
+            views = {
+                title: hwnd
+                for hwnd, cls, title, visible in windows(proc.pid)
+                if cls == "Window Class" and visible
+            }
+            owner = views["提词器"]
+            target = views["提词器 · 镜像输出"]
+            main_screen = win32api.MonitorFromWindow(
+                owner, win32con.MONITOR_DEFAULTTONEAREST
+            )
+            other_screen = win32api.MonitorFromWindow(
+                target, win32con.MONITOR_DEFAULTTONEAREST
+            )
+            if len(win32api.EnumDisplayMonitors()) > 1:
+                assert main_screen != other_screen
+            bounds = win32api.GetMonitorInfo(other_screen)["Monitor"]
+            actual = win32gui.GetWindowRect(target)
+            say("mirror native bounds", actual, "screen", bounds)
+            assert all(abs(a - b) <= 1 for a, b in zip(actual, bounds))
+
+        snap(page, "panel")
+        assert L(".p-actions .p-screenFull").is_visible()
+        assert not L(".p-drawer").is_visible()
+        expect_output(False, False)
+        assert "Shift + F11" in L(".p-screenFull").get_attribute("title")
+        L(".p-larger").click()
+        assert L(".p-size").inner_text() == "78 px"
+        L(".p-smaller").click()
+        assert L(".p-size").inner_text() == "76 px"
+        L(".p-settings").click()
+        check_layout()
+        snap(page, "panel-expanded")
+        L("[data-option=line]").focus()
+        page.keyboard.press("Tab")
+        tabbed = L("[data-option=showGuide]")
+        assert tabbed.evaluate("n=>n===document.activeElement")
+        page.keyboard.press("Space")
+        assert not tabbed.is_checked() and L(".p-flag").inner_text() == "已暂停"
+        page.keyboard.press("Space")
+        assert tabbed.is_checked() and L(".p-flag").inner_text() == "已暂停"
+        assert L(".p-settings").get_attribute("aria-expanded") == "true"
+        page.keyboard.press("F1")
+        page.keyboard.press("F1")
+        page.wait_for_timeout(250)
+        assert not L(".p-drawer").is_visible()
+        assert L(".p-settings").get_attribute("aria-expanded") == "false"
+
+        # Starting from no output must not require an extra click or fullscreen the main window.
+        L(".p-screenFull").click()
+        out = output_screen()
+        window_state(out, True)
+        expect_output(True, True)
+        assert not pressed(".p-full")
+        window_state(page, False)
+        check_monitors()
+        snap(page, "panel-output")
+        snap(out, "panel-mirror")
+        L(".p-screenFull").click()
+        window_state(out, False)
+        expect_output(True, False)
+        page.keyboard.press("Shift+F11")
+        window_state(out, True)
+        expect_output(True, True)
+        out.keyboard.press("Escape")
+        window_state(out, False)
+        expect_output(True, False)
+        L(".p-full").click()
+        window_state(page, True)
+        window_state(out, False)
+        assert pressed(".p-full")
+        page.keyboard.press("Escape")
+        window_state(page, False)
+        assert not pressed(".p-full")
+
+        # Keep the last output mode, but show no active fullscreen after a close.
+        L(".p-settings").click()
+        # Pointer interaction must leave Space free to play, including when
+        # clicking the label rather than the switch itself.
+        L(".p-switch:has([data-option=screenFull]) span").click()
+        window_state(out, True)
+        expect_output(True, True)
+        page.keyboard.press("Space")
+        until(page, "document.querySelector('.p-flag').textContent==='提词中'")
+        until(page, "Number(document.getElementById('p-seek').value)>0")
+        expect_output(True, True)
+        page.keyboard.press("Space")
+        assert L(".p-flag").inner_text() == "已暂停"
+        with out.expect_event("close", timeout=8000):
+            L(".p-mirror").click()
+        expect_output(False, False)
+        L(".p-screenFull").click()
+        out = output_screen()
+        window_state(out, True)
+        expect_output(True, True)
+        out.keyboard.press("Escape")
+        window_state(out, False)
+        # Escape destroys the output on keydown, before a keyup can be delivered.
+        with out.expect_event("close", timeout=8000):
+            out.keyboard.down("Escape")
+        expect_output(False, False)
+
+        # Check narrow windows with large values and a remapped shortcut.
+        page.keyboard.press("/")
+        L('[data-bind="screenFull"]').click()
+        page.keyboard.press("Shift+F9")
+        L(".dialog-foot .primary").click()
+        until(
+            page,
+            "'Shift + F9'===document.querySelector('[data-key=screenFull]').textContent",
+        )
+        assert "Shift + F9" in L(".p-screenFull").get_attribute("title")
+        # Saving a shortcut should not block the controls even momentarily.
+        saved = L("#toasts .notice.success").last
+        saved.wait_for(state="visible")
+        rect = saved.bounding_box()
+        assert rect["y"] + rect["height"] < L(".p-bottom").bounding_box()["y"]
+        page.keyboard.press("Shift+F11")
+        page.wait_for_timeout(150)
+        expect_output(False, False)
+        page.keyboard.press("Shift+F9")
+        out = output_screen()
+        window_state(out, True)
+        expect_output(True, True)
+        with out.expect_event("close", timeout=8000):
+            page.keyboard.press("m")
+        expect_output(False, False)
+        L(".p-mirror").click()
+        out = output_screen()
+        window_state(out, True)
+        expect_output(True, True)
+        # Close the native output window itself, not via a controller action.
+        target = next(
+            hwnd
+            for hwnd, cls, title, visible in windows(proc.pid)
+            if visible and cls == "Window Class" and title == "提词器 · 镜像输出"
+        )
+        with out.expect_event("close", timeout=8000):
+            win32gui.PostMessage(target, win32con.WM_CLOSE, 0, 0)
+        expect_output(False, False)
+        if not L(".p-drawer").is_visible():
+            page.keyboard.press("s")
+        for option in ("size", "speed"):
+            L(f"[data-option={option}]").evaluate(
+                "e=>{e.value=e.max;e.dispatchEvent(new Event('input',{bubbles:true}))}"
+            )
+        for width in (1100, 1061, 1060, 991, 990, 951, 901, 900, 840):
+            page.set_viewport_size({"width": width, "height": 560})
+            page.wait_for_timeout(170)
+            check_layout()
+        snap(page, "panel-compact")
+        L("#p-defaults").click()
+        page.keyboard.press("Escape")
+        assert not L(".p-drawer").is_visible()
+        snap(page, "panel-compact-bar")
+        assert proc.poll() is None
 
 
 def playercheck():
@@ -1998,6 +2241,7 @@ CASES = {
     "pacecheck": pacecheck,
     "docflow": docflow,
     "pastecheck": pastecheck,
+    "panelcheck": panelcheck,
     "playercheck": playercheck,
     "persistence": persistence,
     "bigcheck": bigcheck,

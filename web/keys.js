@@ -11,7 +11,7 @@ export const actions = {
   mirror:['开关镜像','KeyM'], hflip:['镜像水平翻转','KeyH'],
   vflip:['镜像垂直翻转','KeyV'],full:['主屏全屏','F11'],
   screenFull:['镜像全屏','Shift+F11'], panel:['显示 / 隐藏控制栏','F1'],
-  guide:['开关引导框','F2'], settings:['播放设置','KeyS'],
+  guide:['开关引导框','F2'], settings:['控制面板','KeyS'],
   larger:['增大字号','BracketRight'],smaller:['减小字号','BracketLeft'],
   help:['查看快捷键','Slash'],
 };

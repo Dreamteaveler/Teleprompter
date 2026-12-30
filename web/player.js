@@ -1,5 +1,5 @@
 import {call,send,on} from './bridge.js';
-import {el,toast,guard,report,modal,formatTime} from './ui.js';
+import {toast,guard,report,modal,formatTime} from './ui.js';
 import {describe,resolveKey,keyboardEvent,isTyping,loadKeys} from './keys.js';
 import {icon} from './icons.js';
 import {createStage,clamp} from './stage.js';
@@ -13,8 +13,9 @@ const sliders={
 const switches={showGuide:'显示引导框',mirror:'镜像输出',hflip:'水平翻转',vflip:'垂直翻转',screenFull:'镜像全屏'};
 const names={
   back:['返回稿库','back'],edit:['编辑','edit'],reset:['从头开始','reset'],toggle:['播放','play'],
-  slower:['减速','minus'],faster:['加速','plus'],guide:['引导框','guide'],mirror:['镜像','screen'],
-  full:['主屏全屏','full'],settings:['播放设置','settings'],help:['快捷键','key'],panel:['隐藏控制栏','panel'],
+  slower:['减速','minus'],faster:['加速','plus'],smaller:['减小字号','smaller'],larger:['增大字号','larger'],
+  guide:['引导框','guide'],mirror:['镜像输出','screen'],screenFull:['镜像全屏','screenFull'],
+  full:['主屏全屏','full'],settings:['控制面板','settings'],help:['快捷键','key'],panel:['隐藏控制栏','panel'],
 };
 function control(action,text=false){
   const [title,glyph]=names[action];
@@ -36,17 +37,38 @@ export function preferences(saved={}){
   p.keys=loadKeys(saved.keys);
   return p;
 }
+function slider(key){
+  const [label,min,max,step]=sliders[key];
+  return '<label class="p-slider"><span>'+label+'</span><input type="range" min="'+min+'" max="'+max+'" step="'+step+'" data-option="'+key+'"><output></output></label>';
+}
+function switchRow(key){
+  const action=key==='showGuide'?'guide':key;
+  return '<label class="p-switch"><span>'+switches[key]+'</span><kbd aria-hidden="true" data-key="'+action+'"></kbd><input type="checkbox" data-option="'+key+'"></label>';
+}
+function drawerHTML(){
+  return '<section class="p-drawer" id="p-controls" hidden aria-label="控制面板">'+
+    '<header><strong>控制面板</strong>'+
+      '<label>字体<select data-option="font"><option value="mix">中文黑体 / 英文衬线</option><option value="sans">无衬线</option><option value="serif">宋体</option></select></label>'+
+      '<label>字色<select data-option="theme"><option value="white">黑底白字</option><option value="warm">暖白</option><option value="yellow">浅黄</option></select></label>'+
+      '<button type="button" id="p-defaults">恢复默认</button><button type="button" class="p-btn" data-action="settings" aria-label="收起控制面板">'+icon('close')+'</button></header>'+
+    '<div class="p-setbody">'+
+      '<div class="p-group"><strong>播放与排版</strong>'+slider('speed')+slider('size')+slider('line')+'</div>'+
+      '<div class="p-group">'+switchRow('showGuide')+slider('guideY')+slider('opacity')+slider('margin')+'</div>'+
+      '<div class="p-group">'+switchRow('mirror')+switchRow('screenFull')+switchRow('hflip')+switchRow('vflip')+'</div>'+
+    '</div></section>';
+}
 function controlsHTML(){
   return '<header class="p-header">'+control('back',true)+'<span class="p-title"></span><span class="p-flag"></span>'+control('edit',true)+control('help')+control('panel')+'</header>'+
     '<div class="p-bottom"><div class="p-seekrow"><span id="p-progress">0%</span><input type="range" id="p-seek" min="0" max="10000" step="1" value="0" aria-label="播放进度"><span id="p-left">00:00</span></div>'+
-      '<div class="p-actions">'+control('reset')+control('toggle')+'<div class="p-speed">'+control('slower')+'<button class="p-rate" data-action="settings"><b></b> 字/分</button>'+control('faster')+'</div><i></i>'+
-      '<span class="p-size"></span>'+control('guide',true)+control('mirror',true)+control('settings',true)+control('full')+'</div></div>'+
-    '<button type="button" hidden class="p-reveal p-btn" aria-label="显示控制栏" data-action="panel">'+icon('panel')+'</button>'+
-    '<section class="p-drawer" hidden aria-label="播放设置"><header>播放设置<button id="p-defaults">恢复默认</button><button class="p-btn" data-action="settings" aria-label="关闭设置">'+icon('close')+'</button></header>'+
-    '<div class="p-setbody">'+Object.entries(sliders).map(([k,[label,min,max,step]])=>'<label class="p-slider"><span>'+label+'</span><input type="range" min="'+min+'" max="'+max+'" step="'+step+'" data-option="'+k+'"><output></output></label>').join('')+
-    '<div class="p-opts"><label>字体<select data-option="font"><option value="mix">中文黑体 / 英文衬线</option><option value="sans">无衬线</option><option value="serif">宋体</option></select></label>'+
-    '<label>字色<select data-option="theme"><option value="white">黑底白字</option><option value="warm">暖白</option><option value="yellow">浅黄</option></select></label></div>'+
-    '<div class="p-switches">'+Object.entries(switches).map(([k,label])=>'<label><input type="checkbox" data-option="'+k+'"><span>'+label+'</span></label>').join('')+'</div></div></section>';
+      '<div class="p-actions">'+
+        '<div class="p-grp p-play">'+control('toggle')+control('reset')+'</div><span class="p-sep" aria-hidden="true"></span>'+
+        '<div class="p-grp p-pill p-speed" role="group" aria-label="速度">'+control('slower')+'<button type="button" class="p-rate" data-action="settings"><b></b><small>字/分</small></button>'+control('faster')+'</div>'+
+        '<div class="p-grp p-pill p-fontsize" role="group" aria-label="字号">'+control('smaller')+'<span class="p-size"></span>'+control('larger')+'</div><span class="p-sep" aria-hidden="true"></span>'+
+        control('guide',true)+'<i class="p-gap" aria-hidden="true"></i>'+
+        '<div class="p-grp p-screens" role="group" aria-label="屏幕与输出">'+control('full',true)+control('mirror',true)+control('screenFull',true)+'</div><span class="p-sep" aria-hidden="true"></span>'+
+        control('settings',true)+
+      '</div>'+drawerHTML()+'</div>'+
+    '<button type="button" hidden class="p-reveal p-btn" aria-label="显示控制栏" data-action="panel">'+icon('panel')+'</button>';
 }
 
 export function createPlayer(root,api){
@@ -108,20 +130,41 @@ export function createPlayer(root,api){
     $('.p-rate b').textContent=p.speed;
     $('.p-size').textContent=p.size+' px';
     $('.p-flag').classList.toggle('live',playing);
+    // Remember the preferred mode across closes, but show only live output.
+    const checked={...p,mirror:output,screenFull:output&&p.screenFull};
+    const titles={
+      toggle:state,
+      full:full?'退出主屏全屏':'主屏全屏',
+      mirror:output?'关闭镜像输出':p.screenFull?'开启镜像输出（全屏）':'开启镜像输出',
+      screenFull:checked.screenFull?'退出镜像全屏，保留镜像窗口':output?'镜像全屏':'打开镜像并全屏',
+      settings:settings.hidden?'展开控制面板':'收起控制面板',
+    };
     for(const [action,[label]] of Object.entries(names)){
       const b=$('.p-'+action);
       const hint=action==='slower'||action==='faster'?' · 每次 '+SPEED.step+' 字/分，长按连续调节':'';
-      b.title=(action==='toggle'?state:label)+hint+'  '+(action==='back'?'Esc':describe(p.keys,action));
+      b.title=(titles[action]||label)+hint+'  '+(action==='back'?'Esc':describe(p.keys,action));
     }
-    $('.p-full').innerHTML=icon(full?'shrink':'full',19);
-    $('.p-full').setAttribute('aria-label',full?'退出全屏':'主屏全屏');
-    for(const [name,value] of [['mirror',output],['guide',p.showGuide],['full',full],['settings',!settings.hidden]]){
+    for(const [name,value] of [['mirror',output],['guide',p.showGuide],['full',full],['screenFull',checked.screenFull]]){
       const b=$('.p-'+name);
-      b.classList.toggle('on',value);b.setAttribute('aria-pressed',String(value));
+      if(b.getAttribute('aria-pressed')===String(value))continue;
+      b.classList.toggle('on',value);
+      b.setAttribute('aria-pressed',String(value));
+      if(name==='full'||name==='screenFull'){
+        b.querySelector('svg').outerHTML=icon(value?'shrink':names[name][1],19);
+      }
     }
-    for(const n of root.querySelectorAll('[data-option]')){
+    $('.p-settings').classList.toggle('on',!settings.hidden);
+    for(const b of root.querySelectorAll('.p-actions [data-action=settings]')){
+      b.setAttribute('aria-expanded',String(!settings.hidden));
+      b.setAttribute('aria-controls',settings.id);
+    }
+    $('.p-rate').title=$('.p-settings').title;
+    for(const key of settings.querySelectorAll('[data-key]')){
+      key.textContent=describe(p.keys,key.dataset.key);
+    }
+    for(const n of settings.querySelectorAll('[data-option]')){
       const k=n.dataset.option;
-      if(n.type==='checkbox')n.checked=p[k];
+      if(n.type==='checkbox')n.checked=checked[k];
       else{
         n.value=String(p[k]);
         if(n.type==='range')n.nextElementSibling.textContent=p[k]+sliders[k][4];
@@ -142,7 +185,7 @@ export function createPlayer(root,api){
   function setPanel(show){
     panel=show;
     root.classList.toggle('no-panel',!show);
-    if(!show){speedSlider.blur();settings.hidden=true;}
+    if(!show&&!settings.hidden){showSettings(false);return;}
     reveal();
   }
   function showSettings(open){
@@ -253,8 +296,8 @@ export function createPlayer(root,api){
     }
     p[k]=v;
     if(k==='screenFull'){
-      if(!output&&v)setOutput(true);
-      else if(output)send('fullscreen',{target:'mirror',on:v});
+      if(!output&&v){setOutput(true);return;}
+      if(output)send('fullscreen',{target:'mirror',on:v});
     }else queueLayout();
     refreshUI();api.savePrefs();
   }
@@ -362,11 +405,13 @@ export function createPlayer(root,api){
   root.addEventListener('input',changedRange);
   root.addEventListener('change',e=>{
     if(e.target===seek)persist().catch(report);
-    if(e.target.matches('select'))e.target.blur();
+    // Clicking a switch label focuses the checkbox *after* pointerup. Leave
+    // Space for playback unless the user navigated to the switch by keyboard.
+    if(e.target.matches('select,input[type=checkbox]:not(:focus-visible)'))e.target.blur();
   });
   root.addEventListener('pointerup',e=>{
     // Keep the speed range focused for one-unit arrow adjustments after a drag.
-    if(e.target!==speedSlider&&e.target.matches('input[type=range],input[type=checkbox]'))e.target.blur();
+    if(e.target!==speedSlider&&e.target.matches('input[type=range]'))e.target.blur();
   });
   root.addEventListener('pointermove',reveal);
   root.addEventListener('wheel',e=>{

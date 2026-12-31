@@ -1,17 +1,29 @@
-# 提词器
+# 提词器 Teleprompter 2.0.0
 
-Windows 桌面提词器，适合课程录制、演讲和直播。2.0 使用 Rust 处理窗口、文档解析、稿库和文件读写，界面运行在系统 WebView2 中。数学字体、公式排版器和界面资源已嵌入程序，录制时可断网使用。
+Windows 上的离线提词器。把 Word 讲稿拖进稿库，保留公式、插图和表格。在主屏调速和改稿，另一块屏幕只显示讲稿。
 
-## 开始录制
+**[下载 Windows x64 便携版 · 2.26 MiB](https://github.com/Dreamteaveler/Teleprompter/releases/download/V2.0.0/Teleprompter.zip)**　[发布说明与校验文件](https://github.com/Dreamteaveler/Teleprompter/releases/tag/V2.0.0)　[更新日志](CHANGELOG.md)　[快捷键](#快捷键)
 
-1. 把 `提词器.exe` 放进一个可写的文件夹，双击打开。项目内构建位置为 `dist/提词器/提词器.exe`。
-2. 第一次使用可点左下角 **打开示例**，试读包含插图、公式和表格的《光的折射与折射率》。单纯查看示例不会创建稿件。
-3. 点 **导入文件**（Ctrl + O）或 **导入文件夹**。也可从资源管理器拖入文档，空稿库松在页面中央，有稿件时松在列表下方的空白处。新建稿件用 **Ctrl + N**。在编辑器里按 **Ctrl + Enter** 保存并提词。只填标题的稿件可以先保存，补上正文后再提词。
-4. 按 **空格** 播放或暂停。底栏可以调速度、用 **A− / A+** 改字号，或拖进度条跳转。点 **控制面板** 或按 **S** 展开大面板，调整排版、引导框和镜像方向。再按 **S** 收起，或按 **F1** 隐藏整套控件。直接拖动引导框可调整视线高度。
-5. 录制中要改字，按 **E** 暂停进入编辑。保存返回时尽量定位回原段落。跨段大改、切换窗口尺寸后请看一眼引导框再继续。
-6. 使用反射式提词器时，先将 Windows 多显示器设置为扩展，直接点底栏的 **镜像全屏**。即使当前没有镜像窗口，也会一步打开并全屏。默认优先在另一台显示器水平翻转输出，镜像屏只显示提词画面。
+解压后双击 `提词器.exe` 即可运行。请使用可写的文件夹。运行需要 Windows x64 和 Microsoft Edge WebView2 Runtime，导入旧版 DOC 也无需安装 Office 或 WPS。
 
-### 主屏与镜像
+![展开控制面板后，可同时调节阅读速度、字号、引导框和镜像输出。图中镜像全屏已开启。](docs/控制面板.png)
+
+## 第一次使用
+
+1. **先试读。** 点稿库左下角的 **打开示例**，用《光的折射与折射率》试读公式、插图和表格。查看示例不会在稿库里新增稿件。
+2. **导入自己的稿件。** 把 DOC、DOCX、TXT 或 Markdown 拖进稿库，或点 **导入文件**（Ctrl + O）。有一批稿件时可选 **导入文件夹**。也可以按 **Ctrl + N** 新建，在编辑器按 **Ctrl + Enter** 保存并提词。
+3. **开始提词。** 按 **空格** 播放或暂停。底栏的 **− / +** 调速，**A− / A+** 改字号。拖动进度条跳转，拖动引导框调整视线高度。按 **S** 展开或收起大面板，按 **F1** 隐藏或恢复整套控件。
+4. **录到一半要改字。** 按 **E** 暂停并进入编辑，改好后按 **Ctrl + Enter** 返回。程序会尽量回到原段落，跨段大改后请先核对阅读位置。
+
+## 从 1.x 升级
+
+先退出旧程序，备份它旁边的整个 `data` 文件夹。将 2.0 解压到新文件夹，打开 **导入 → 迁入旧版数据库或备份**，选择旧目录的 `data/teleprompter.db`。程序只读旧库，把稿件与文件夹导入新版稿库。旧版的播放设置需要重新调整。
+
+新版稿库保存在 `data/library.sqlite3`。请保留旧目录，确认常用稿件、图片和公式都能正常打开后再自行整理。
+
+## 主屏与镜像
+
+使用反射式提词器时，把 Windows 多显示器设置为**扩展**，直接点底栏的 **镜像全屏**。程序会优先在另一块显示器打开镜像并全屏，默认水平翻转。主屏可以继续操作，控制面板不会出现在镜像画面中。
 
 | 底栏按钮 | 默认快捷键 | 点击后的效果 |
 | --- | --- | --- |
@@ -21,23 +33,20 @@ Windows 桌面提词器，适合课程录制、演讲和直播。2.0 使用 Rust
 
 按 **H**、**V** 可分别切换镜像的水平、垂直翻转。在镜像窗口按 **Esc** 先退出全屏，再按一次关闭镜像。单屏也可打开独立镜像预览，全屏时会盖住主窗口。镜像按主屏比例缩放，屏幕比例不同时会留边。
 
-![控制面板展开，主屏保持窗口模式，镜像全屏已开启](docs/控制面板.png)
-
 ## 黑金界面与提词显示
 
 稿库、编辑器和控制栏沿用 1.13 的深灰底和金色操作键。主屏与镜像默认使用 **黑底白字**，白色边线和箭头标示阅读位置，按 **F2** 可关闭引导框。按 **F1** 隐藏控制栏，移开鼠标后会留下纯净读稿画面。若之前选过暖白或浅黄，可按 **S** 在 **字色** 中切回 **黑底白字**。
 
 提词时文字与公式跟随读稿字色，单独标出的重点在黑白模式下用白底黑字。Word 段落和表格的大面积底纹在提词时隐藏，插图保留原色，透明底的深色线图会自动加白底。显示转换不改写稿件中的字色和图片。
 
-## 稿库、旧版迁入与便携
+## 整理、备份与携带稿库
 
 - 稿库支持分级文件夹、最近提词、收藏、未分类、回收站、标题与正文搜索、排序、翻页和按页码跳转。启动时仅从数据库读取列表信息，正文与图片在打开稿件时加载。
 - 勾选可批量移动、收藏、删除和恢复。全选仅针对当前页显示的条目。选择文件夹会同时操作它包含的子文件夹和稿件。删除文件夹后，恢复其中的稿件会重建原路径，空文件夹不会单独恢复。彻底删除需再次确认。
-- **旧版迁入**。先关闭旧版，点 **导入 → 迁入旧版数据库或备份**，选择原目录下的 `data/teleprompter.db`。按只读方式导入稿件和文件夹，旧版设置不会迁入。原库和新版数据分开保存。
 - **重复导入**。从同一路径再次导入内容相同的文档会跳过。源文档有变化或库内稿件已被编辑时，导入会保留已有稿件，便于核对。移动或更名后的源文件可能被视为新来源。
 - **备份**。右上角 **更多操作 → 备份稿库** 保存为新的 `.sqlite3` 文件，生成后做 SQLite 完整性检查。将备份导入当前库会合并稿件和文件夹。需要恢复整套设置和进度时，先退出程序，备份当前数据，再把整库备份放到程序旁的 `data/library.sqlite3` 位置。
 - **带走稿库**。关闭程序后，复制 `提词器.exe` 和旁边的整个 `data` 目录即可。仅分享空白程序时只发 EXE。不要在两台机器上同时打开同一份稿库。稿库是本地 SQLite 文件，包含原文、图片和来源路径，请妥善保管。
-- 需要 Windows x64 和可用的 Microsoft Edge WebView2 Runtime。便携构建已静态链接 C 运行库。提词和导入 DOC、DOCX、TXT、Markdown 都可以离线完成，无需安装 Office、WPS、LibreOffice、Python、Node 或 Qt。WebView2 的运行缓存默认放在 `%LOCALAPPDATA%/Teleprompter/WebView`，可用环境变量 `TELEPROMPTER_CACHE` 指定其他位置。缓存无需随稿库拷贝。
+- 便携构建已静态链接 C 运行库。提词和导入 DOC、DOCX、TXT、Markdown 都可以离线完成，无需安装 Office、WPS、LibreOffice、Python、Node 或 Qt。WebView2 的运行缓存默认放在 `%LOCALAPPDATA%/Teleprompter/WebView`，可用环境变量 `TELEPROMPTER_CACHE` 指定其他位置。缓存无需随稿库拷贝。
 
 ## 公式、插图与表格
 
@@ -84,17 +93,19 @@ Word 文件按提词阅读顺序重排。复杂浮动排版、SmartArt、旧 Mat
 
 ## 构建与验证
 
+2.0 使用 Rust 处理窗口、文档解析、稿库和文件读写，前端运行在系统 WebView2 中。KaTeX、数学字体和界面资源随程序内嵌。以下操作仅供从源码构建的开发者使用。
+
 [本机验证记录](docs/验收记录.md) 列出了启动、批量导入、公式排版和桌面测试的结果与范围。
 
 使用 64 位 Windows、Rust stable MSVC 工具链、Visual Studio C++ 构建工具和 Windows SDK。开发脚本使用 Python 3.12。首次构建需要联网下载 Cargo 依赖与经过完整性校验的 KaTeX、DOMPurify 资源。
 
 ```text
-python -B -X utf8 tools/build.py
-python -B -X utf8 tools/build.py --offline --check
-python -B -X utf8 tools/build.py --offline --check --desktop
+python -B -X utf8 tools/build.py --scratch build/cache
+python -B -X utf8 tools/build.py --scratch build/cache --offline --check
+python -B -X utf8 tools/build.py --scratch build/cache --offline --check --desktop
 ```
 
-- 构建默认在 `H:/CodexTemp/TeleprompterRust` 缓存，可通过 `--scratch` 指定构建目录。使用 `--build-only` 可保留原发布目录。构建脚本只更新正式 EXE，已有版本先按原路径进入 `Backup`。
+- 示例将缓存放在项目的 `build/cache` 下。省略 `--scratch` 时使用环境变量 `TELEPROMPTER_BUILD`，未设置时默认使用 `H:/CodexTemp/TeleprompterRust`。使用 `--build-only` 可保留原发布目录。构建脚本只更新正式 EXE，已有版本先按原路径进入 `Backup`。
 - `--check` 使用 rustfmt、Clippy、Cargo 测试与 Node.js 24 的语法、按键和调速测试。`--desktop` 额外需要 Python 的 Playwright、pywin32 以及可交互桌面，仅打开独立临时副本。自动化端口只对该测试实例的本机回环地址启用。
 - `tools/verify_desktop.py` 支持指定 `--binary`、`--cases` 和本机对照样稿 `--corpus`。只检查控制面板和镜像可用 `--cases panelcheck playercheck`。默认生成测试用 Word、图片、旧稿库和万篇索引，不使用真实稿库。测试目录会保留截图、结果和测试稿库，用完可清理。
 - 旧版 DOC 默认测试在内存中构造小型二进制文档。另备 `simple.doc`、`simple-table.doc`、`信息公开申请表.DOC`，将其所在目录写入环境变量 `TP_SAMPLES`，将独立生成的三个同名 DOCX 所在目录写入 `TP_CONTROLS`。用 `cargo test --locked --offline --test core real_binary_doc -- --ignored` 比较正文、表格、来源及重复导入，用 `python -B -X utf8 tools/verify_desktop.py --cases native_doccheck` 检查文件选择、编辑和播放。测试只读取现有对照件。
